@@ -1,0 +1,273 @@
+name: Kylin Juniper - scoped Xet ISA fix and gated diagnostic ARM64 freeze
+on:
+  pull_request:
+    types: [opened]
+    branches: [qa/kylin-juniper-shared-python-freeze-20261128]
+    paths:
+      - '.github/workflows/cloud-kylin-juniper-xet-isa-and-freeze-prep.yml'
+      - 'scripts/kylin-legacy-diagnostic-freeze.sh'
+      - 'scripts/kylin-legacy-diagnostic-onnx.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  xet-native:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 90
+    env:
+      IMAGE: quay.io/pypa/manylinux2014_aarch64@sha256:382236bfd11d86894d9792a6fa5286190b8dd3d075a7032284e123c288711e4f
+      RUST_VERSION: '1.96.0'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Fetch exact PyPI source and bind to original production lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p input evidence/wheels
+          python scripts/download-pypi-sdist.py 'hf-xet==1.5.2' input
+          python - <<'PY'
+          import hashlib,tomllib,tarfile
+          from pathlib import Path,PurePosixPath
+          p,=Path('input').glob('*.tar.gz')
+          lock=tomllib.loads(Path('backend/uv.lock').read_text())
+          entry=next(p for p in lock['package'] if p['name']=='hf-xet' and p['version']=='1.5.2')
+          assert hashlib.sha256(p.read_bytes()).hexdigest()=='73044bd31bae33c984af832d19c752a0dffb67518fee9ddbd91d616e1101cf47'
+          assert entry['sdist']['hash']=='sha256:'+hashlib.sha256(p.read_bytes()).hexdigest()
+          with tarfile.open(p) as t:
+              for m in t.getmembers():
+                  assert not PurePosixPath(m.name).is_absolute() and '..' not in PurePosixPath(m.name).parts
+                  assert m.isfile() or m.isdir()
+          PY
+          cp input/*.pypi.json evidence/
+          curl -fL --retry 3 --proto '=https' -o input/rustup-init https://static.rust-lang.org/rustup/archive/1.29.0/aarch64-unknown-linux-gnu/rustup-init
+          curl -fL --retry 3 --proto '=https' -o input/rustup-init.sha256 https://static.rust-lang.org/rustup/archive/1.29.0/aarch64-unknown-linux-gnu/rustup-init.sha256
+          printf '%s  %s\n' "$(awk 'NR==1{print $1}' input/rustup-init.sha256)" input/rustup-init | sha256sum -c -
+          cp input/rustup-init.sha256 evidence/
+          file='cpython-3.11.15+20260623-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz'
+          curl --fail --location --retry 3 --proto '=https' --tlsv1.2 -o "input/$file" 'https://github.com/astral-sh/python-build-standalone/releases/download/20260623/cpython-3.11.15%2B20260623-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz'
+          printf '%s  %s\n' 9ac18c9a761e91e6c6452bc0ef0082922a00a3fdec734555635d57c3169309b7 "input/$file" | sha256sum -c -
+          tar -xzf "input/$file" -C input
+          docker pull "$IMAGE"
+          printf '%s\n' "$IMAGE" > evidence/builder-image.txt
+      - name: Compile locked Rust graph in glibc 2.17, audit and import
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD/input:/input:ro" -v "$PWD/evidence:/out" -e RUST_VERSION "$IMAGE" /bin/bash -c '
+            set -euo pipefail
+            test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.17"
+            test "$(uname -m)" = aarch64
+            cp -a /input/python /tmp/partyops-python
+            PY=/tmp/partyops-python/bin/python3.11
+            test -f /tmp/partyops-python/lib/libpython3.11.so.1.0
+            export LD_LIBRARY_PATH="/tmp/partyops-python/lib:${LD_LIBRARY_PATH:-}"
+            "$PY" -I -c "import sysconfig,sys; assert sys.version_info[:3]==(3,11,15); assert sysconfig.get_config_var(\"Py_ENABLE_SHARED\")==1; print(sysconfig.get_config_var(\"LDLIBRARY\"))" | tee /out/shared-python.txt
+            "$PY" -m venv /tmp/xet-venv
+            PY=/tmp/xet-venv/bin/python
+            export PATH="/tmp/xet-venv/bin:/opt/python/cp311-cp311/bin:$HOME/.cargo/bin:$PATH"
+            export PYO3_PYTHON="$PY"
+            cp /input/rustup-init /tmp/rustup-init
+            chmod 700 /tmp/rustup-init
+            /tmp/rustup-init -y --profile minimal --default-toolchain "$RUST_VERSION"
+            rustc --version | tee /out/rust-version.txt
+            cargo --version | tee /out/cargo-version.txt
+            "$PY" -m pip install "maturin==1.9.6" "packaging==25.0" || cargo install --locked maturin --version 1.9.6
+            maturin --version | tee /out/maturin-version.txt
+            mkdir /tmp/src
+            tar -xzf /input/hf_xet-1.5.2.tar.gz -C /tmp/src
+            cd /tmp/src/hf_xet-1.5.2
+            find . -type f \( -name Cargo.toml -o -name Cargo.lock -o -name pyproject.toml \) | sort | tee /out/source-layout.txt
+            MANIFEST="$("$PY" -c "import pathlib,tomllib; p=pathlib.Path(\"pyproject.toml\"); c=tomllib.loads(p.read_text()); m=c.get(\"tool\",{}).get(\"maturin\",{}).get(\"manifest-path\"); print(m or \"Cargo.toml\")")"
+            if [ ! -f "$MANIFEST" ]; then
+              MANIFEST="$("$PY" -c "import pathlib,tomllib; ps=[p for p in pathlib.Path(\".\").rglob(\"Cargo.toml\") if tomllib.loads(p.read_text()).get(\"package\",{}).get(\"name\",\"\").replace(\"-\",\"_\")==\"hf_xet\"]; assert len(ps)==1,ps; print(ps[0])")"
+            fi
+            test -f "$MANIFEST"
+            ROOT_MANIFEST="$(cargo locate-project --workspace --manifest-path "$MANIFEST" --message-format plain)"
+            LOCK="$(dirname "$ROOT_MANIFEST")/Cargo.lock"
+            printf "%s\n" "$MANIFEST" "$ROOT_MANIFEST" "$LOCK" | tee /out/cargo-layout.txt
+            if [ ! -f "$LOCK" ]; then
+              echo "SOURCE_SDIST_MISSING_WORKSPACE_LOCK: cannot build a reproducibly locked graph" >&2
+              exit 2
+            fi
+            sha256sum "$LOCK" > /out/cargo-lock.sha256
+            cargo metadata --no-deps --locked --manifest-path "$MANIFEST" --format-version 1 > /out/cargo-metadata.json
+            "$PY" -c "import json; x=json.load(open(\"/out/cargo-metadata.json\")); p=[p for p in x[\"packages\"] if p[\"name\"].replace(\"-\",\"_\")==\"hf_xet\"]; assert len(p)==1 and p[0][\"version\"]==\"1.5.2\",p"
+            export CARGO_BUILD_JOBS=2
+            export RUSTFLAGS="-C target-cpu=generic"
+            # Keep generic Rust target and compiler defaults. Do not overwrite
+            # crate-local crypto ISA flags on runtime-dispatched assembly.
+            export CFLAGS="-O2 -fPIC"
+            export CXXFLAGS="-O2 -fPIC"
+            cc -Q --help=target | grep -E "march=|mcpu=" | tee /out/compiler-target.txt
+            printf "%s\n" "$RUSTFLAGS" "$CFLAGS" "$CXXFLAGS" > /out/build-flags.txt
+            cargo fetch --locked --manifest-path "$MANIFEST"
+            CARGO_NET_OFFLINE=true maturin build --manifest-path "$MANIFEST" --release --locked --interpreter "$PY" --compatibility manylinux2014 --out /out/wheels
+            sha256sum -c /out/cargo-lock.sha256
+            auditwheel show /out/wheels/*.whl
+            "$PY" -m pip install --no-index --no-deps /out/wheels/*.whl
+            cd /tmp
+            "$PY" -I -c "from importlib.metadata import version; import hf_xet; assert version(\"hf-xet\")==\"1.5.2\"; assert callable(hf_xet.download_files) and callable(hf_xet.upload_files); print(\"HF_XET_IMPORT_API_PASS\")"
+            sha256sum /out/wheels/*.whl > /out/wheel.sha256
+          ' 2>&1 | tee evidence/build.log
+      - name: Verify all ELF version requirements, not only the wheel label
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir unpacked
+          unzip -q evidence/wheels/*.whl -d unpacked
+          python scripts/verify-linux-elf-glibc.py --root unpacked --max-glibc 2.17 | tee evidence/abi.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kylin-legacy-arm64-hf-xet-isa-retry
+          path: evidence
+          if-no-files-found: error
+          retention-days: 14
+
+
+
+  prepare-diagnostic-inputs:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: quay.io/pypa/manylinux2014_aarch64@sha256:382236bfd11d86894d9792a6fa5286190b8dd3d075a7032284e123c288711e4f
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Reuse validated 62 wheels, frontend and exact historical ONNX native files
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p prep/wheels prep/official prep/native prep/frontend prep/python prep/evidence incoming donor
+          fetch() {
+            local id="$1" run="$2" digest="$3"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id" > "prep/evidence/artifact-$id.json"
+            jq -e --arg sha "sha256:$digest" --argjson run "$run" '.expired==false and .workflow_run.id==$run and .digest==$sha' "prep/evidence/artifact-$id.json"
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "incoming/$id.zip"
+            printf '%s  %s\n' "$digest" "incoming/$id.zip" | sha256sum -c -
+            unzip -q "incoming/$id.zip" -d "incoming/$id"
+          }
+          fetch 15253996311 46120734653 efb30994a81925306ac70c1d5b186c17cc5c30740bec4bf4bab60138271092f6
+          fetch 15253686348 46120734653 49c281894f7853b3f5cc1e5e98eb688d737ae7555a1c9e10f186b9ecb32244c6
+          fetch 15265974894 46152541357 9ac714a4a59a3d03d0be5af18e414280509bd56b81783b0754137f97c557ed32
+          fetch 15266262519 46152541357 fe9e0da4af135fa035c0a1ad887e42d64e2622fde22f43514b16cf6e8ade308b
+          fetch 15243056767 46094799675 7fcbac17d7fabde5634fe3321f1e21ccf58209c007f255b8e89e4d493b0e9dd6
+          python - <<'PY'
+          import hashlib,json,shutil
+          from pathlib import Path
+          def digest(p): return hashlib.sha256(p.read_bytes()).hexdigest()
+          inv,=Path('incoming/15253996311').rglob('independent-inventory.json')
+          rows={r['filename']:r for r in json.loads(inv.read_text())['entries'] if not r['metadata_only']}
+          wheels=list(Path('incoming/15253996311').rglob('*.whl'))
+          assert len(wheels)==61
+          for p in wheels:
+              assert digest(p)==rows[p.name]['sha256'],p.name
+              shutil.copyfile(p,Path('prep/wheels',p.name))
+          p,=Path('incoming/15265974894').rglob('*.whl')
+          receipt,=Path('incoming/15265974894').rglob('wheel.sha256')
+          assert digest(p)==receipt.read_text().split()[0]
+          shutil.copyfile(p,Path('prep/wheels',p.name))
+          assert len(list(Path('prep/wheels').glob('*.whl')))==62
+          report,=Path('incoming/15243056767').rglob('inference.json')
+          evidence=json.loads(report.read_text())
+          assert evidence['synthetic_cpu_inference']=='PASS' and evidence['native_version']=='1.22.1' and evidence['source_build_provenance_complete'] is False
+          shutil.copyfile(report,'prep/evidence/onnx-historical-inference.json')
+          PY
+          src="$(find incoming/15253686348 -name source.txt -type f)"
+          test "$(cat "$src")" = 16bf283691739cc86ed396cbcd1c31bf2568dcdc
+          bundle="$(find incoming/15253686348 -name frontend-client.tar.gz -type f)"
+          printf '%s  %s\n' "$(awk 'NR==1{print $1}' "$(find incoming/15253686348 -name archive.sha256 -type f)")" "$bundle" | sha256sum -c -
+          tar -xzf "$bundle" -C prep/frontend
+          manifest="$(realpath "$(find incoming/15253686348 -name frontend.sha256 -type f)")"
+          (cd prep/frontend/client && sha256sum -c "$manifest") > prep/evidence/frontend-check.log
+          gh release download v1.4.5-rc.6 --repo "$GITHUB_REPOSITORY" --pattern 'PartyOps_1.4.5-rc.6_linux_arm64_kylin-full-20261016.deb' --dir donor
+          printf '%s  %s\n' 17d0e3a3acf060d3c65299c012078435bacc0da3f1f0a909fe3cc997cbbee69c donor/*.deb | sha256sum -c -
+          dpkg-deb -x donor/*.deb old
+          python - <<'PY'
+          import hashlib,shutil
+          from pathlib import Path
+          expected={'libonnxruntime.so.1.22.1':'7c37abe9df86debe1fbc3a801aa30a316fbcc54b3a3653889147b3b13917f7b5','libonnxruntime_providers_shared.so':'7d1cdbb027cb076dbdd0c3d9369602010f28ed7e0fee1c7c6b1b2e8adf3977f6','onnxruntime_pybind11_state.so':'07aa6f1b6ace1416f973ba6fbc7e0725435424cb309d61f8e08282675f7d709d'}
+          for name,h in expected.items():
+              p=Path('old/opt/partyops/_internal/onnxruntime/capi',name)
+              assert hashlib.sha256(p.read_bytes()).hexdigest()==h,name
+              shutil.copyfile(p,Path('prep/native',name))
+          PY
+          python -m pip download --no-deps --only-binary=:all: --python-version 311 --implementation cp --abi cp311 --platform manylinux_2_28_aarch64 --platform manylinux_2_27_aarch64 --dest prep/official 'onnxruntime==1.22.1'
+          python - <<'PY'
+          import hashlib,tomllib
+          from pathlib import Path
+          lock=tomllib.loads(Path('backend/uv.lock').read_text())
+          entry=next(p for p in lock['package'] if p['name']=='onnxruntime' and p['version']=='1.22.1')
+          p,=Path('prep/official').glob('*.whl')
+          assert any(w.get('hash')=='sha256:'+hashlib.sha256(p.read_bytes()).hexdigest() for w in entry['wheels'])
+          PY
+          file='cpython-3.11.15+20260623-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz'
+          curl --fail --location --retry 3 --proto '=https' --tlsv1.2 -o "prep/python/$file" 'https://github.com/astral-sh/python-build-standalone/releases/download/20260623/cpython-3.11.15%2B20260623-aarch64-unknown-linux-gnu-install_only_stripped.tar.gz'
+          printf '%s  %s\n' 9ac18c9a761e91e6c6452bc0ef0082922a00a3fdec734555635d57c3169309b7 "prep/python/$file" | sha256sum -c -
+          (cd prep && find . -type f -print0 | sort -z | xargs -0 sha256sum) > prep.sha256
+          mv prep.sha256 prep/
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kylin-legacy-diagnostic-inputs-NOT-RELEASE
+          path: prep
+          if-no-files-found: error
+          retention-days: 14
+  diagnostic-freeze:
+    needs: [xet-native, prepare-diagnostic-inputs]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 100
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: quay.io/pypa/manylinux2014_aarch64@sha256:382236bfd11d86894d9792a6fa5286190b8dd3d075a7032284e123c288711e4f
+      SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify unchanged regression-tested business source and fetch exact same-run outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git diff --exit-code 16bf283691739cc86ed396cbcd1c31bf2568dcdc HEAD -- backend frontend packaging/uos/partyops.spec
+          mkdir -p prep xet evidence
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name kylin-legacy-diagnostic-inputs-NOT-RELEASE --dir prep
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name kylin-legacy-arm64-hf-xet-isa-retry --dir xet
+          (cd prep && sha256sum -c prep.sha256)
+          wheel="$(find xet -name '*.whl' -type f)"
+          test "$(find xet -name '*.whl' -type f | wc -l)" = 1
+          printf '%s  %s\n' "$(awk 'NR==1{print $1}' "$(find xet -name wheel.sha256 -type f)")" "$wheel" | sha256sum -c -
+          cp "$wheel" prep/wheels/
+          test "$(find prep/wheels -name '*.whl' | wc -l)" = 63
+          mkdir -p frontend/dist
+          cp -a prep/frontend/client frontend/dist/client
+          tar -xzf prep/python/*.tar.gz -C prep/python
+          docker pull "$IMAGE"
+      - name: Freeze current four-entry application in offline glibc 2.17 with explicit forensic-only ONNX overlay
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none -v "$PWD:/workspace" -w /workspace -e SOURCE_SHA "$IMAGE" /bin/bash -c '
+            set -euo pipefail
+            git config --global --add safe.directory /workspace
+            bash scripts/kylin-legacy-diagnostic-freeze.sh
+          ' 2>&1 | tee evidence/freeze.log
+          python scripts/verify-linux-elf-glibc.py --root diagnostic/dist/PartyOps --max-glibc 2.17 | tee evidence/frozen-abi.log
+          tar -C diagnostic/dist -czf evidence/PartyOps-ARM64-DIAGNOSTIC-ONLY-NOT-INSTALLER.tar.gz PartyOps
+          sha256sum evidence/*.tar.gz > evidence/archive.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kylin-legacy-arm64-DIAGNOSTIC-ONLY-NOT-INSTALLER
+          path: evidence
+          if-no-files-found: error
+          retention-days: 14
