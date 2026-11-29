@@ -3,7 +3,7 @@
 set -euo pipefail
 case "${1:-}" in fresh|upgrade) scenario="$1";; *) exit 2;; esac
 [[ "$(id -u)" = 0 && "$(uname -m)" = aarch64 ]]
-[[ -f /var/lib/cloud/instance/instance-id && "$(cat /var/lib/cloud/instance/instance-id)" = partyops-kylin-qa-* ]]
+[[ -f /var/lib/cloud/data/instance-id && "$(cat /var/lib/cloud/data/instance-id)" = partyops-kylin-qa-* ]]
 [[ "$(getconf GNU_LIBC_VERSION)" = "glibc 2.23" ]]
 [[ "$(cat /proc/1/comm)" = systemd ]]
 cd /tmp/partyops-qa
