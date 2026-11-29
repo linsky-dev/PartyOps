@@ -29,6 +29,7 @@ LEGACY_EVIDENCE_SHA = "f1b48d33f6eb068ee3ce57b810722355c4b583f2da41cf47ca816856c
 LEGACY_SNAPSHOT_SHA = "15c21b886f6a958fb61a3b106266b446a2b959b0085510015eeb790efaa770d3"
 SHA_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 ENTRYPOINTS = ("partyops", "partyops-client", "partyops-wizard", "partyops-updater")
+DIAGNOSTIC_APP_SOURCE = "257866b916184bb16de92a8a21f7331c377b8977"
 
 
 def sha256(path: Path) -> str:
@@ -157,7 +158,7 @@ def validate_original_private_office(runtime: Path) -> None:
     print("UOS_PRIVATE_OFFICE_234_PROVENANCE=PASS_SOURCE_AND_ALL_LIB_HASHES")
 
 
-def verify_non_office_host_abi(runtime: Path) -> None:
+def verify_non_office_host_abi(runtime: Path, maximum: str = "2.28") -> None:
     """Only shared-namespace ELF files must stay within host glibc 2.28.
 
     Rather than weakening the generic ABI verifier, create a temporary
@@ -184,23 +185,35 @@ def verify_non_office_host_abi(runtime: Path) -> None:
             raise RuntimeError("[UOS_PREVIEW_SHARED_ABI_NOT_INSPECTED]")
         command(
             sys.executable, str(ROOT / "scripts/verify-linux-elf-glibc.py"),
-            "--root", str(view), "--max-glibc", "2.28",
+            "--root", str(view), "--max-glibc", maximum,
         )
-        print(f"UOS_HOST_ELF_ABI_228_PASS count={count}; Office uses separate pinned glibc 2.34 loader")
+        print(f"UOS_HOST_ELF_ABI_{maximum}_PASS count={count}; Office uses separate pinned glibc 2.34 loader")
 
 
-def ensure_fresh_application(app: Path, receipt: Path, source_sha: str) -> dict[str, str]:
+def ensure_fresh_application(app: Path, receipt: Path, source_sha: str, diagnostic: bool = False) -> dict[str, str]:
     if not app.is_dir() or not receipt.is_file():
         raise RuntimeError("[UOS_PREVIEW_NEW_APP_MISSING]")
     metadata = json.loads(receipt.read_text(encoding="utf-8"))
-    if (
-        metadata.get("status") != "PASS_FRESH_APP_ONLY"
-        or metadata.get("source_sha") != source_sha
-        or metadata.get("architecture") != "arm64"
-        or metadata.get("release_ready") is not False
-    ):
-        raise RuntimeError("[UOS_PREVIEW_NEW_APP_PROVENANCE_INVALID]")
-    expected = metadata.get("source_matched_executable_sha256")
+    if diagnostic:
+        if (
+            metadata.get("status") != "DIAGNOSTIC_FREEZE_ONLY_NOT_RELEASE"
+            or metadata.get("source_sha") != DIAGNOSTIC_APP_SOURCE
+            or metadata.get("business_source_baseline") != "16bf283691739cc86ed396cbcd1c31bf2568dcdc"
+            or metadata.get("release_ready") is not False
+            or metadata.get("onnx_source_build_provenance_complete") is not False
+            or not (app / "DIAGNOSTIC-ONLY.txt").is_file()
+        ):
+            raise RuntimeError("[KYLIN_DIAGNOSTIC_PROVENANCE_INVALID]")
+        expected = metadata.get("executables")
+    else:
+        if (
+            metadata.get("status") != "PASS_FRESH_APP_ONLY"
+            or metadata.get("source_sha") != source_sha
+            or metadata.get("architecture") != "arm64"
+            or metadata.get("release_ready") is not False
+        ):
+            raise RuntimeError("[UOS_PREVIEW_NEW_APP_PROVENANCE_INVALID]")
+        expected = metadata.get("source_matched_executable_sha256")
     if not isinstance(expected, dict) or set(expected) != set(ENTRYPOINTS):
         raise RuntimeError("[UOS_PREVIEW_APP_ENTRYPOINT_SET_INVALID]")
     for name, digest in expected.items():
@@ -213,7 +226,7 @@ def ensure_fresh_application(app: Path, receipt: Path, source_sha: str) -> dict[
     return expected
 
 
-def copy_new_application(runtime: Path, app: Path) -> None:
+def copy_new_application(runtime: Path, app: Path, diagnostic: bool = False) -> None:
     old_internal = runtime / "_internal"
     if old_internal.is_symlink():
         raise RuntimeError("[UOS_PREVIEW_INTERNAL_SYMLINK_REJECTED]")
@@ -226,6 +239,8 @@ def copy_new_application(runtime: Path, app: Path) -> None:
         if path.exists():
             path.unlink()
     allowed_entries = set(ENTRYPOINTS) | {"_internal"}
+    if diagnostic:
+        allowed_entries.add("DIAGNOSTIC-ONLY.txt")
     extra_entries = sorted(p.name for p in app.iterdir() if p.name not in allowed_entries)
     if extra_entries:
         raise RuntimeError(f"[UOS_PREVIEW_NEW_APP_UNEXPECTED_ROOT_FILES] {extra_entries}")
@@ -274,7 +289,7 @@ def stage_current_installer_files(root: Path, runtime: Path) -> None:
         (root / dest).chmod(0o644)
 
 
-def write_package_scripts(staged: Path) -> None:
+def write_package_scripts(staged: Path, diagnostic: bool = False) -> None:
     debian = staged / "DEBIAN"
     debian.mkdir(exist_ok=True)
     control = (
@@ -284,10 +299,12 @@ def write_package_scripts(staged: Path) -> None:
         "Priority: optional\n"
         "Architecture: arm64\n"
         "Maintainer: PartyOps Local\n"
-        "Depends: libc6 (>= 2.28), bash, systemd, util-linux, coreutils, iproute2, curl, xdg-utils, policykit-1\n"
+        f"Depends: libc6 (>= {'2.17' if diagnostic else '2.28'}), bash, systemd, util-linux, coreutils, iproute2, curl, xdg-utils, policykit-1\n"
         "Description: 党建智办 PartyOps Kylin/UOS ARM64 BUILD_ONLY preview\n"
         " Source-matched RC1 application and byte-identical historical RC6 WPS native runtime; not production verified.\n"
     )
+    if diagnostic:
+        control = control.replace("BUILD_ONLY preview", "DIAGNOSTIC ONLY - NOT FOR PRODUCTION")
     (debian / "control").write_text(control, encoding="utf-8")
     copy_from_repo("packaging/linux/pre-install-stop.sh", debian / "preinst")
     configure = (ROOT / "packaging/linux/post-install-configure.sh").read_bytes()
@@ -312,7 +329,7 @@ def write_package_scripts(staged: Path) -> None:
         command("sh", "-n", str(p))
 
 
-def build_manifest(runtime: Path, source_sha: str) -> None:
+def build_manifest(runtime: Path, source_sha: str, diagnostic: bool = False) -> None:
     # Symlink targets may not escape the staged package root. Otherwise a
     # manifest could accidentally hash or depend on builder machine files.
     for path in runtime.rglob("*"):
@@ -336,6 +353,9 @@ def build_manifest(runtime: Path, source_sha: str) -> None:
         "real_uos_install_tested": False,
         "official_pdf_security_review_complete": False,
     }
+    if diagnostic:
+        provenance.update(status="DIAGNOSTIC_ONLY_NOT_RELEASE", app_freeze_source_sha=DIAGNOSTIC_APP_SOURCE,
+                          onnx_source_build_provenance_complete=False, target_os="Early Kylin V10 / UOS ARM64 compatibility QA", host_glibc_ceiling="2.17")
     marker = runtime / "RC1-LINUX-BUILD-ONLY.json"
     marker.write_text(json.dumps(provenance, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     (runtime / "release-manifest.json").unlink(missing_ok=True)
@@ -353,7 +373,7 @@ def build_manifest(runtime: Path, source_sha: str) -> None:
         "--output", str(runtime / "release-manifest.json"),
         "--version", "1.4.6-rc.1", "--tag", "v1.4.6-rc.1",
         "--commit", source_sha, "--platform", "linux-deb",
-        "--architecture", "arm64", "--runtime-profile", "uos-v20",
+        "--architecture", "arm64", "--runtime-profile", "full" if diagnostic else "uos-v20",
     )
     manifest = json.loads((runtime / "release-manifest.json").read_text(encoding="utf-8"))
     index = {record["path"]: record["sha256"] for record in manifest["files"]}
@@ -367,7 +387,7 @@ def build_manifest(runtime: Path, source_sha: str) -> None:
     command("sha256sum", "--check", "release-files.sha256", cwd=runtime)
 
 
-def build(donor: Path, app: Path, receipt: Path, output: Path) -> Path:
+def build(donor: Path, app: Path, receipt: Path, output: Path, diagnostic: bool = False) -> Path:
     if sys.platform != "linux" or platform.machine() not in {"aarch64", "arm64"}:
         raise RuntimeError("[UOS_PREVIEW_NATIVE_AMD64_BUILDER_REQUIRED]")
     head = command("git", "rev-parse", "HEAD", cwd=ROOT, capture=True)
@@ -382,7 +402,11 @@ def build(donor: Path, app: Path, receipt: Path, output: Path) -> Path:
     )
     if metadata != ("partyops", "arm64"):
         raise RuntimeError("[UOS_PREVIEW_DONOR_DEB_IDENTITY_INVALID]")
-    new_hashes = ensure_fresh_application(app, receipt, head)
+    if diagnostic:
+        if "DIAGNOSTIC_ONLY" not in output.name:
+            raise RuntimeError("[KYLIN_DIAGNOSTIC_OUTPUT_NAME_REQUIRED]")
+        command("git", "diff", "--exit-code", DIAGNOSTIC_APP_SOURCE, head, "--", "backend", "frontend", "packaging/uos", "packaging/linux", cwd=ROOT)
+    new_hashes = ensure_fresh_application(app, receipt, head, diagnostic)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="partyops-rc1-uos-preview-") as tmp:
         staging = Path(tmp) / "staging"
@@ -401,16 +425,16 @@ def build(donor: Path, app: Path, receipt: Path, output: Path) -> Path:
                 "runtime-evidence.json",
             )
         }
-        copy_new_application(runtime, app)
+        copy_new_application(runtime, app, diagnostic)
         stage_current_installer_files(staging, runtime)
-        write_package_scripts(staging)
+        write_package_scripts(staging, diagnostic)
         if {
             name: sha256(runtime / "formatter-host" / name)
             for name in original
         } != original:
             raise RuntimeError("[UOS_PREVIEW_NATIVE_WPS_BYTES_CHANGED]")
-        build_manifest(runtime, head)
-        verify_non_office_host_abi(runtime)
+        verify_non_office_host_abi(runtime, "2.17" if diagnostic else "2.28")
+        build_manifest(runtime, head, diagnostic)
         command("dpkg-deb", "--root-owner-group", "-Zxz", "-z6", "--build", str(staging), str(output))
         if command("dpkg-deb", "--field", str(output), "Version", capture=True) != "1.4.6~rc.1":
             raise RuntimeError("[UOS_PREVIEW_INSTALLER_VERSION_MISMATCH]")
@@ -444,6 +468,9 @@ def build(donor: Path, app: Path, receipt: Path, output: Path) -> Path:
         "signed": False,
         "release_ready": False,
     }
+    if diagnostic:
+        report.update(status="PASS_DIAGNOSTIC_ONLY_DEB_NOT_NATIVE_INSTALLED", app_freeze_source_sha=DIAGNOSTIC_APP_SOURCE,
+                      onnx_source_build_provenance_complete=False, host_glibc_ceiling="2.17", target_os="Early Kylin V10 / UOS ARM64 compatibility QA")
     (output.parent / "buildonly-receipt.json").write_text(
         json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
@@ -459,9 +486,10 @@ def main() -> int:
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--app-receipt", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--diagnostic-legacy", action="store_true", help="Isolated QA only; historical ONNX provenance incomplete")
     args = parser.parse_args()
     try:
-        build(args.donor.resolve(), args.app.resolve(), args.app_receipt.resolve(), args.output.resolve())
+        build(args.donor.resolve(), args.app.resolve(), args.app_receipt.resolve(), args.output.resolve(), args.diagnostic_legacy)
     except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError) as exc:
         print(f"[UOS_PREVIEW_BUILD_ONLY_BLOCKED] {exc}", file=sys.stderr)
         return 2

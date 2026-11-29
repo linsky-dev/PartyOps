@@ -1,0 +1,126 @@
+name: Kylin early V10 ARM64 diagnostic DEB and dual userspace replay (NOT RELEASE)
+on:
+  pull_request:
+    types: [opened]
+    branches: [qa/kylin-juniper-xet-isa-and-freeze-prep-20261129]
+    paths:
+      - '.github/workflows/cloud-kylin-juniper-diagnostic-deb.yml'
+      - 'scripts/rc1_linux_arm64_assemble_buildonly_deb.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  diagnostic-deb:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 50
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch immutable diagnostic freeze, verify exact receipt and archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p input app out evidence donor
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15298980497" > evidence/original-artifact.json
+          jq -e '.workflow_run.id==46232083115 and .expired==false and .digest=="sha256:17ae08e2e86e512cf32b971c3d6075b80dacfd3b6668c29ad2f14844593103a2"' evidence/original-artifact.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15298980497/zip" > input/original.zip
+          printf '%s  %s\n' 17ae08e2e86e512cf32b971c3d6075b80dacfd3b6668c29ad2f14844593103a2 input/original.zip | sha256sum -c -
+          unzip -q input/original.zip -d input/freeze
+          bundle="$(find input/freeze -name PartyOps-ARM64-DIAGNOSTIC-ONLY-NOT-INSTALLER.tar.gz -type f)"
+          manifest="$(find input/freeze -name archive.sha256 -type f)"
+          printf '%s  %s\n' "$(awk 'NR==1{print $1}' "$manifest")" "$bundle" | sha256sum -c -
+          tar -xzf "$bundle" -C app
+          cp "$(find input/freeze -name diagnostic-receipt.json -type f)" evidence/freeze-receipt.json
+          jq -e '.status=="DIAGNOSTIC_FREEZE_ONLY_NOT_RELEASE" and .source_sha=="257866b916184bb16de92a8a21f7331c377b8977" and .release_ready==false and .onnx_source_build_provenance_complete==false' evidence/freeze-receipt.json
+          gh release download v1.4.5-rc.6 --repo "$GITHUB_REPOSITORY" --pattern 'PartyOps_1.4.5-rc.6_linux_arm64_kylin-full-20261016.deb' --dir donor
+          printf '%s  %s\n' 17d0e3a3acf060d3c65299c012078435bacc0da3f1f0a909fe3cc997cbbee69c donor/*.deb | sha256sum -c -
+      - name: Assemble genuine diagnostic DEB only if entire non-Office payload meets glibc 2.17
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m py_compile scripts/rc1_linux_arm64_assemble_buildonly_deb.py
+          python scripts/rc1_linux_arm64_assemble_buildonly_deb.py --diagnostic-legacy --donor donor/*.deb --app app/PartyOps --app-receipt evidence/freeze-receipt.json --output out/PartyOps_1.4.6-rc.1_kylin_uos_arm64_DIAGNOSTIC_ONLY.deb 2>&1 | tee evidence/build.log
+          (cd out && sha256sum -c *.deb.sha256)
+          dpkg-deb --field out/*.deb > evidence/control.txt
+          ar t out/*.deb | tee evidence/archive-members.txt
+          grep -Fx control.tar.xz evidence/archive-members.txt
+          grep -Fx data.tar.xz evidence/archive-members.txt
+          grep -F 'libc6 (>= 2.17)' evidence/control.txt
+          jq -e '.release_ready==false and .onnx_source_build_provenance_complete==false and .host_glibc_ceiling=="2.17"' out/buildonly-receipt.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kylin-early-v10-arm64-DIAGNOSTIC_ONLY-DEB
+          path: out
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kylin-early-v10-arm64-diagnostic-deb-build-evidence
+          path: evidence
+          if-no-files-found: error
+          retention-days: 14
+  userspace-replay:
+    needs: diagnostic-deb
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: legacy-glibc223
+            image: ubuntu:16.04
+            expected: '2.23'
+          - target: modern-glibc231
+            image: debian:11
+            expected: '2.31'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 35
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: ${{ matrix.image }}
+      EXPECTED_GLIBC: ${{ matrix.expected }}
+    steps:
+      - name: Fetch same-run candidate and verify package SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p candidate evidence
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name kylin-early-v10-arm64-DIAGNOSTIC_ONLY-DEB --dir candidate
+          (cd candidate && sha256sum -c *.deb.sha256)
+          docker pull "$IMAGE"
+          docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE" | tee evidence/image-digest.txt
+      - name: Actual old or modern dpkg archive read, extraction, integrity and runtime smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none -e EXPECTED_GLIBC -v "$PWD/candidate:/candidate:ro" "$IMAGE" /bin/bash -c '
+            set -euo pipefail
+            test "$(getconf GNU_LIBC_VERSION)" = "glibc $EXPECTED_GLIBC"
+            dpkg --version | head -n 1
+            dpkg-deb --info /candidate/*.deb
+            dpkg-deb --raw-extract /candidate/*.deb /tmp/package
+            RT=/tmp/package/opt/partyops
+            cd "$RT"
+            sha256sum -c release-files.sha256 >/tmp/hash-check
+            echo PACKAGE_PAYLOAD_HASHES_PASS
+            test -s DIAGNOSTIC-ONLY.txt
+            for script in preinst postinst prerm postrm; do sh -n "/tmp/package/DEBIAN/$script"; done
+            timeout 60 ./partyops-wizard --help
+            timeout 60 ./partyops-updater --help
+            timeout 220 ./partyops --startup-self-test
+            timeout 90 ./office-runtime/program/soffice --headless --version
+            echo USERSPACE_ARCHIVE_AND_STARTUP_PASS_NOT_NATIVE_INSTALL
+          ' 2>&1 | tee evidence/replay.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kylin-diagnostic-deb-${{ matrix.target }}-replay
+          path: evidence
+          if-no-files-found: error
+          retention-days: 14
