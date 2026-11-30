@@ -119,6 +119,11 @@ print("SYNTHETIC_SQLITE_FIXTURE_PASS")
 PY
     echo DPKG_RC6_UPGRADE_SENTINELS_PASS
 else
+    test "$(systemctl show -p Result partyops-install-verify.service)" = Result=success
+    systemd-analyze verify /lib/systemd/system/partyops-install-verify.service > /tmp/partyops-qa/verify-current-unit.log 2>&1
+    cat /tmp/partyops-qa/verify-current-unit.log
+    if grep -Ei 'failed to parse|unknown lvalue|unknown key|unknown assignment' /tmp/partyops-qa/verify-current-unit.log; then exit 2; fi
+    echo LEGACY_SYSTEMD_UNIT_PASS
     install -d -o partyops -g partyops -m 0750 /var/lib/partyops/qa-preserve
     printf '%s\n' 'synthetic uninstall retention fixture' >/var/lib/partyops/qa-preserve/marker.txt
     sha256sum /var/lib/partyops/qa-preserve/marker.txt > preserve.sha256
@@ -133,6 +138,8 @@ fi
 journalctl -b --after-cursor="$journal_cursor" -u partyops-install-verify.service --no-pager > /tmp/partyops-qa/verify-journal.log
 cat /tmp/partyops-qa/verify-journal.log
 if grep -Ei 'failed to parse|unknown lvalue|unknown key|unknown assignment' /tmp/partyops-qa/verify-journal.log; then exit 2; fi
+# Fresh scenario has already removed the package by this point; the new
+# workflow only replays upgrade. Keep the original fresh unit check before removal.
 if [ "$scenario" = upgrade ]; then
     test "$(systemctl show -p Result partyops-install-verify.service)" = Result=success
     systemd-analyze verify /lib/systemd/system/partyops-install-verify.service > /tmp/partyops-qa/verify-current-unit.log 2>&1
