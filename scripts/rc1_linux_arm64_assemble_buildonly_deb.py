@@ -354,8 +354,10 @@ def build_manifest(runtime: Path, source_sha: str, diagnostic: bool = False) -> 
         "official_pdf_security_review_complete": False,
     }
     if diagnostic:
-        provenance.update(status="DIAGNOSTIC_ONLY_NOT_RELEASE", app_freeze_source_sha=DIAGNOSTIC_APP_SOURCE,
-                          onnx_source_build_provenance_complete=False, target_os="Early Kylin V10 / UOS ARM64 compatibility QA", host_glibc_ceiling="2.17")
+        # Preserve the exact existing historical WPS receipt contract. Diagnostic
+        # eligibility is a separate field, never a new WPS acceptance or release.
+        provenance.update(diagnostic_status="DIAGNOSTIC_ONLY_NOT_RELEASE", app_freeze_source_sha=DIAGNOSTIC_APP_SOURCE,
+                          onnx_source_build_provenance_complete=False, diagnostic_target_os="Early Kylin V10 / UOS ARM64 compatibility QA", host_glibc_ceiling="2.17")
     marker = runtime / "RC1-LINUX-BUILD-ONLY.json"
     marker.write_text(json.dumps(provenance, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     (runtime / "release-manifest.json").unlink(missing_ok=True)
@@ -373,7 +375,7 @@ def build_manifest(runtime: Path, source_sha: str, diagnostic: bool = False) -> 
         "--output", str(runtime / "release-manifest.json"),
         "--version", "1.4.6-rc.1", "--tag", "v1.4.6-rc.1",
         "--commit", source_sha, "--platform", "linux-deb",
-        "--architecture", "arm64", "--runtime-profile", "full" if diagnostic else "uos-v20",
+        "--architecture", "arm64", "--runtime-profile", "uos-v20",
     )
     manifest = json.loads((runtime / "release-manifest.json").read_text(encoding="utf-8"))
     index = {record["path"]: record["sha256"] for record in manifest["files"]}
