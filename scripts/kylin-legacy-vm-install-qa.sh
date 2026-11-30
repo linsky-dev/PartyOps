@@ -29,7 +29,8 @@ getconf GNU_LIBC_VERSION
 dpkg --version | head -n 1
 systemctl --version | head -n 1
 cat /proc/cpuinfo
-printf '%s  %s\n' 6e64a8bfd04662a76ae071cc5f82ac71a0f149cd68311dc58118b9c5ccf650d6 candidate.deb | sha256sum -c -
+grep -Eq '^[0-9a-f]{64}$' candidate.sha
+printf '%s  %s\n' "$(cat candidate.sha)" candidate.deb | sha256sum -c -
 if [[ "$scenario" = upgrade ]]; then
     printf '%s  %s\n' 17d0e3a3acf060d3c65299c012078435bacc0da3f1f0a909fe3cc997cbbee69c donor.deb | sha256sum -c -
 fi
@@ -94,6 +95,11 @@ echo DPKG_CONFIGURED_PASS
 systemctl is-enabled partyops-updater.service
 wait_verify
 systemctl is-active partyops-updater.service
+# Do not silently tolerate an unsupported sandbox directive.
+journalctl -b -u partyops-install-verify.service --no-pager > /tmp/partyops-qa/verify-journal.log
+if grep -Ei 'failed to parse|unknown lvalue' /tmp/partyops-qa/verify-journal.log; then exit 2; fi
+systemd-analyze verify /lib/systemd/system/partyops-install-verify.service
+echo LEGACY_SYSTEMD_UNIT_PASS
 (cd /opt/partyops && sha256sum -c release-files.sha256 >/tmp/partyops-qa/payload-check.log)
 echo INSTALLED_PAYLOAD_HASHES_PASS
 if [ "$scenario" = upgrade ]; then
