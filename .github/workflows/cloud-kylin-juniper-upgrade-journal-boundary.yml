@@ -1,0 +1,130 @@
+name: Kylin early V10 - exact repaired DEB upgrade-only acceptance
+on:
+  pull_request:
+    types: [opened]
+    branches: [qa/kylin-juniper-install-metadata-systemd-20261130]
+    paths:
+      - '.github/workflows/cloud-kylin-juniper-upgrade-journal-boundary.yml'
+      - 'scripts/kylin-legacy-vm-install-qa.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  old-system-vm:
+    name: RC6 stopped-host upgrade and data retention (reuse exact accepted DEB)
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 100
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SCENARIO: upgrade
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Fetch exact candidate and historical package (no rebuild)
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p qa-input evidence vm
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15346148391" > evidence/candidate-artifact.json
+          jq -e '.workflow_run.id==46351007173 and .expired==false and .digest=="sha256:f6feaa23f812cff055cbc0d9d0d71b4f22a358ffdadb67b196fbf92c15512b62"' evidence/candidate-artifact.json
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/15346148391/zip" > qa-input/candidate.zip
+          printf '%s  %s\n' f6feaa23f812cff055cbc0d9d0d71b4f22a358ffdadb67b196fbf92c15512b62 qa-input/candidate.zip | sha256sum -c -
+          unzip -q qa-input/candidate.zip -d qa-input/candidate
+          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/141624887932" > evidence/prior-fresh-job.json
+          jq -e '.conclusion=="success" and .run_id==46351007173' evidence/prior-fresh-job.json
+          (cd qa-input/candidate && sha256sum -c *.deb.sha256)
+          jq -e '.release_ready==false and .onnx_source_build_provenance_complete==false and .wps_source_and_evidence_validation==true' qa-input/candidate/diagnostic-repack-receipt.json
+          cp "$(find qa-input/candidate -name '*.deb' -type f)" qa-input/candidate.deb
+          jq -r '.package_sha256' qa-input/candidate/diagnostic-repack-receipt.json > qa-input/candidate.sha
+          printf '%s  %s\n' "$(cat qa-input/candidate.sha)" qa-input/candidate.deb | sha256sum -c -
+          if [ "$SCENARIO" = upgrade ]; then
+            gh release download v1.4.5-rc.6 --repo "$GITHUB_REPOSITORY" --pattern 'PartyOps_1.4.5-rc.6_linux_arm64_kylin-full-20261016.deb' --dir qa-input
+            mv qa-input/PartyOps_1.4.5-rc.6_linux_arm64_kylin-full-20261016.deb qa-input/donor.deb
+            printf '%s  %s\n' 17d0e3a3acf060d3c65299c012078435bacc0da3f1f0a909fe3cc997cbbee69c qa-input/donor.deb | sha256sum -c -
+          fi
+          cp scripts/kylin-legacy-vm-install-qa.sh qa-input/guest.sh
+          bash -n qa-input/guest.sh
+      - name: Download authenticated Ubuntu Xenial ARM64 UEFI disk and prepare disposable guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-arm qemu-efi-aarch64 qemu-utils cloud-image-utils ubuntu-cloudimage-keyring openssh-client
+          base=https://cloud-images.ubuntu.com/releases/xenial/release
+          file=ubuntu-16.04-server-cloudimg-arm64-uefi1.img
+          curl -fL --retry 3 --proto '=https' -o vm/SHA256SUMS "$base/SHA256SUMS"
+          curl -fL --retry 3 --proto '=https' -o vm/SHA256SUMS.gpg "$base/SHA256SUMS.gpg"
+          gpgv --keyring /usr/share/keyrings/ubuntu-cloudimage-keyring.gpg vm/SHA256SUMS.gpg vm/SHA256SUMS 2>&1 | tee evidence/cloud-image-signature.log
+          curl -fL --retry 3 --proto '=https' -o "vm/$file" "$base/$file"
+          (cd vm && grep -E "[ *]$file$" SHA256SUMS | sha256sum -c -)
+          grep -E "[ *]$file$" vm/SHA256SUMS > evidence/cloud-image.sha256
+          qemu-img create -f qcow2 -F qcow2 -b "$PWD/vm/$file" vm/guest.qcow2 16G
+          ssh-keygen -q -t ed25519 -N '' -f vm/qa-key
+          # Ephemeral key, no access to host credentials, no secrets in guest.
+          cat > vm/user-data <<EOF
+          #cloud-config
+          users:
+            - default
+          ssh_authorized_keys:
+            - $(cat vm/qa-key.pub)
+          ssh_pwauth: false
+          package_update: false
+          package_upgrade: false
+          EOF
+          printf 'instance-id: partyops-kylin-qa-%s\nlocal-hostname: partyops-qa\n' "$SCENARIO" > vm/meta-data
+          cloud-localds vm/seed.img vm/user-data vm/meta-data
+          qemu-system-aarch64 --version > evidence/qemu-version.txt
+          test -f /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+      - name: Boot independent ARMv8-A Cortex-A57 guest with actual kernel and systemd
+        shell: bash
+        run: |
+          set -euo pipefail
+          qemu-system-aarch64 -machine virt,gic-version=2 -accel tcg,thread=multi -cpu cortex-a57 -smp 4 -m 6144 \
+            -bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd \
+            -drive if=none,id=os,format=qcow2,file=vm/guest.qcow2 -device virtio-blk-pci,drive=os \
+            -drive if=none,id=seed,format=raw,readonly=on,file=vm/seed.img -device virtio-blk-pci,drive=seed \
+            -netdev user,id=net0,hostfwd=tcp:127.0.0.1:2222-:22 -device virtio-net-pci,netdev=net0 \
+            -display none -serial file:evidence/serial.log -monitor none -daemonize -pidfile vm/qemu.pid
+          sshopts=(-i vm/qa-key -p 2222 -o BatchMode=yes -o ConnectTimeout=4 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=vm/known-hosts)
+          ok=0
+          for i in $(seq 1 150); do
+            if ssh "${sshopts[@]}" ubuntu@127.0.0.1 'test -f /var/lib/cloud/instance/boot-finished && test "$(cat /proc/1/comm)" = systemd'; then ok=1; break; fi
+            kill -0 "$(cat vm/qemu.pid)"
+            sleep 4
+          done
+          test "$ok" = 1
+          ssh "${sshopts[@]}" ubuntu@127.0.0.1 'uname -a; getconf GNU_LIBC_VERSION; systemctl --version; cat /etc/os-release' | tee evidence/guest-environment.txt
+      - name: Actual dpkg install and data preservation scenario inside guest
+        shell: bash
+        run: |
+          set -euo pipefail
+          opts=(-i vm/qa-key -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=vm/known-hosts)
+          ssh -p 2222 "${opts[@]}" ubuntu@127.0.0.1 'mkdir -p /tmp/partyops-qa'
+          scp -P 2222 "${opts[@]}" qa-input/candidate.deb qa-input/candidate.sha qa-input/guest.sh ubuntu@127.0.0.1:/tmp/partyops-qa/
+          if [ "$SCENARIO" = upgrade ]; then
+            scp -P 2222 "${opts[@]}" qa-input/donor.deb ubuntu@127.0.0.1:/tmp/partyops-qa/
+          fi
+          ssh -p 2222 "${opts[@]}" ubuntu@127.0.0.1 "sudo bash /tmp/partyops-qa/guest.sh '$SCENARIO'" 2>&1 | tee evidence/dpkg-transaction.log
+          grep -F "LEGACY_UBUNTU_VM_${SCENARIO}_PASS_NOT_NATIVE_KYLIN" evidence/dpkg-transaction.log
+      - name: Collect bounded logs and terminate disposable VM
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p evidence
+          if [ -f vm/qemu.pid ]; then
+            ssh -i vm/qa-key -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=vm/known-hosts ubuntu@127.0.0.1 'sudo journalctl -b --no-pager -n 300' > evidence/guest-journal.log 2>&1 || true
+            for f in verify-before-candidate.log candidate-journal-cursor.txt verify-journal.log verify-current-unit.log preserve.sha256; do
+              ssh -i vm/qa-key -p 2222 -o BatchMode=yes -o ConnectTimeout=5 -o StrictHostKeyChecking=yes -o UserKnownHostsFile=vm/known-hosts ubuntu@127.0.0.1 "sudo cat /tmp/partyops-qa/$f" > "evidence/$f" 2>/dev/null || true
+            done
+            kill "$(cat vm/qemu.pid)" 2>/dev/null || true
+          fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kylin-legacy-ubuntu-arm64-vm-upgrade-journal-bounded
+          path: evidence
+          if-no-files-found: error
+          retention-days: 14

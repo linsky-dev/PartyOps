@@ -85,8 +85,19 @@ PY
     sha256sum /var/lib/partyops/qa-preserve/synthetic.sqlite3 /home/ubuntu/.local/share/partyops-qa-preserve/marker.txt > /tmp/partyops-qa/preserve.sha256
     # A stopped prior host is a valid upgrade case; do not claim running-host upgrade.
     systemctl stop partyops.service
+    # Ensure the previous version's asynchronous selftest cannot race the
+    # new package, or write a stale result after the candidate is installed.
+    systemctl stop partyops-install-verify.service
+    test "$(systemctl show -p ActiveState partyops-install-verify.service)" = ActiveState=inactive
     rm -f /var/lib/partyops/install-verification.json
 fi
+# Preserve old diagnostics and use a real journal cursor, not a wall clock or
+# blanket suppression. Include all new unit warnings emitted during unpack.
+journalctl -b -u partyops-install-verify.service --no-pager > /tmp/partyops-qa/verify-before-candidate.log
+journal_cursor="$(journalctl -b -n 1 --show-cursor --no-pager | sed -n 's/^-- cursor: //p')"
+test -n "$journal_cursor"
+printf '%s\n' "$journal_cursor" > /tmp/partyops-qa/candidate-journal-cursor.txt
+echo CANDIDATE_JOURNAL_BOUNDARY_RECORDED
 dpkg -i candidate.deb
 test "$(dpkg-query -W -f='${Status}' partyops)" = 'install ok installed'
 test "$(dpkg-query -W -f='${Version}' partyops)" = '1.4.6~rc.1'
@@ -95,11 +106,6 @@ echo DPKG_CONFIGURED_PASS
 systemctl is-enabled partyops-updater.service
 wait_verify
 systemctl is-active partyops-updater.service
-# Do not silently tolerate an unsupported sandbox directive.
-journalctl -b -u partyops-install-verify.service --no-pager > /tmp/partyops-qa/verify-journal.log
-if grep -Ei 'failed to parse|unknown lvalue' /tmp/partyops-qa/verify-journal.log; then exit 2; fi
-systemd-analyze verify /lib/systemd/system/partyops-install-verify.service
-echo LEGACY_SYSTEMD_UNIT_PASS
 (cd /opt/partyops && sha256sum -c release-files.sha256 >/tmp/partyops-qa/payload-check.log)
 echo INSTALLED_PAYLOAD_HASHES_PASS
 if [ "$scenario" = upgrade ]; then
@@ -121,5 +127,17 @@ else
     test ! -e /opt/partyops/partyops
     test -z "$(dpkg --audit)"
     echo DPKG_REMOVE_DATA_RETENTION_PASS
+fi
+# Check only messages after the exact pre-candidate cursor. Preserve the
+# original log and assert that no new unsupported directives are reported.
+journalctl -b --after-cursor="$journal_cursor" -u partyops-install-verify.service --no-pager > /tmp/partyops-qa/verify-journal.log
+cat /tmp/partyops-qa/verify-journal.log
+if grep -Ei 'failed to parse|unknown lvalue|unknown key|unknown assignment' /tmp/partyops-qa/verify-journal.log; then exit 2; fi
+if [ "$scenario" = upgrade ]; then
+    test "$(systemctl show -p Result partyops-install-verify.service)" = Result=success
+    systemd-analyze verify /lib/systemd/system/partyops-install-verify.service > /tmp/partyops-qa/verify-current-unit.log 2>&1
+    cat /tmp/partyops-qa/verify-current-unit.log
+    if grep -Ei 'failed to parse|unknown lvalue|unknown key|unknown assignment' /tmp/partyops-qa/verify-current-unit.log; then exit 2; fi
+    echo LEGACY_SYSTEMD_UNIT_PASS
 fi
 echo "LEGACY_UBUNTU_VM_${scenario}_PASS_NOT_NATIVE_KYLIN"
