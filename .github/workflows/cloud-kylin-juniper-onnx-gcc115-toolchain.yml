@@ -1,0 +1,226 @@
+name: Kylin ARM64 - independent GCC 11.5 toolchain and exact ONNX source rebuild
+on:
+  pull_request:
+    types: [opened]
+    branches: [qa/kylin-juniper-onnx-signed-source-recovery-20261130]
+    paths:
+      - '.github/workflows/cloud-kylin-juniper-onnx-gcc115-toolchain.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gcc-toolchain:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    env:
+      IMAGE: quay.io/pypa/manylinux2014_aarch64@sha256:382236bfd11d86894d9792a6fa5286190b8dd3d075a7032284e123c288711e4f
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Download fixed GCC archive and verify GNU signature plus repository-pinned hash
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p input evidence/gcc artifacts/source-evidence
+          base=https://ftp.gnu.org/gnu/gcc/gcc-11.5.0
+          curl -fL --retry 3 --proto '=https' -o input/gcc-11.5.0.tar.xz "$base/gcc-11.5.0.tar.xz"
+          curl -fL --retry 3 --proto '=https' -o input/gcc-11.5.0.tar.xz.sig "$base/gcc-11.5.0.tar.xz.sig"
+          curl -fL --retry 3 --proto '=https' -o input/gnu-keyring.gpg https://ftp.gnu.org/gnu/gnu-keyring.gpg
+          printf '%s  %s\n' a6e21868ead545cf87f0c01f84276e4b5281d672098591c1c896241f09363478 input/gcc-11.5.0.tar.xz | sha256sum -c -
+          gpgv --status-fd 1 --keyring "$PWD/input/gnu-keyring.gpg" input/gcc-11.5.0.tar.xz.sig input/gcc-11.5.0.tar.xz 2>&1 | tee evidence/gcc/signature.log
+          grep -F '[GNUPG:] VALIDSIG ' evidence/gcc/signature.log
+          tar -xJf input/gcc-11.5.0.tar.xz -C input
+          # Obtain only the three prerequisites named by the authenticated GCC
+          # release, then let its own pinned SHA512 table verify them.
+          cd input/gcc-11.5.0
+          for file in gmp-6.1.0.tar.bz2 mpfr-3.1.6.tar.bz2 mpc-1.0.3.tar.gz; do
+            curl -fL --retry 3 --proto '=https' -o "$file" "https://gcc.gnu.org/pub/gcc/infrastructure/$file"
+            grep -F "$file" contrib/prerequisites.sha512 | sha512sum -c -
+          done
+          ./contrib/download_prerequisites --no-isl --sha512
+          cp contrib/prerequisites.sha512 ../../evidence/gcc/
+          cd ../..
+          docker pull "$IMAGE"
+          printf '%s\n' "$IMAGE" > evidence/gcc/builder-image.txt
+      - name: Build GCC 11.5 in the exact glibc 2.17 image, independently smoke test and preserve toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm --network none -v "$PWD:/workspace" -w /workspace "$IMAGE" /bin/bash -c '
+            set -euo pipefail
+            test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.17"
+            test "$(uname -m)" = aarch64
+            export PARTYOPS_GCC_SOURCE=/workspace/input/gcc-11.5.0 PARTYOPS_GCC_ARCHIVE=/workspace/input/gcc-11.5.0.tar.xz
+            export PARTYOPS_BUILD_JOBS=2
+            bash scripts/build-gcc-manylinux2014-arm64.sh
+            GCC=/opt/gcc-11.5.0-aarch64
+            test "$("$GCC/bin/gcc" -dumpfullversion)" = 11.5.0
+            test "$("$GCC/bin/g++" -dumpfullversion)" = 11.5.0
+            "$GCC/bin/g++" --version
+            printf "%s\n" "#include <iostream>" "#include <optional>" "int main(){std::optional<int> v=42; std::cout<<*v;}" > /tmp/qa.cc
+            "$GCC/bin/g++" -std=c++17 -O2 -static-libstdc++ -static-libgcc /tmp/qa.cc -o /tmp/qa
+            test "$(/tmp/qa)" = 42
+            mkdir /tmp/qa-elf
+            cp /tmp/qa /tmp/qa-elf/
+            /opt/python/cp311-cp311/bin/python scripts/verify-linux-elf-glibc.py --root /tmp/qa-elf --max-glibc 2.17
+            echo GCC115_CPP17_SMOKE_PASS
+            tar -C /opt -czf /workspace/evidence/gcc/gcc-11.5.0-arm64.tar.gz gcc-11.5.0-aarch64
+            cd /workspace/evidence/gcc
+            sha256sum gcc-11.5.0-arm64.tar.gz > gcc-11.5.0-arm64.tar.gz.sha256
+          ' 2>&1 | tee evidence/gcc-build.log
+          cp artifacts/source-evidence/gcc-11.5.0-arm64-build.txt evidence/gcc/
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          Path("evidence/gcc/toolchain-receipt.json").write_text(json.dumps({"version":"11.5.0","architecture":"aarch64","glibc":"2.17","compiler_smoke":"PASS","archive_sha256":Path("evidence/gcc/gcc-11.5.0-arm64.tar.gz.sha256").read_text().split()[0]},indent=2))
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kylin-arm64-gcc-11.5.0-glibc217-toolchain
+          path: evidence/gcc
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kylin-arm64-gcc-11.5.0-build-log
+          path: |
+            evidence/gcc-build.log
+            evidence/gcc/signature.log
+            evidence/gcc/prerequisites.sha512
+          if-no-files-found: warn
+          retention-days: 14
+  onnx-source-build:
+    needs: gcc-toolchain
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 240
+    env:
+      GH_TOKEN: ${{ github.token }}
+      IMAGE: quay.io/pypa/manylinux2014_aarch64@sha256:382236bfd11d86894d9792a6fa5286190b8dd3d075a7032284e123c288711e4f
+      ORT_COMMIT: 89746dc19a0a1ae59ebf4b16df9acab8f99f3925
+      ORT_TREE: a32211a6843ec582ee1a8dd894e8e26dec1f296a
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Independently verify both archived commit records before fetching source
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evidence
+          for repo in intel/onnxruntime syntax-syndicate/onnxruntime; do
+            gh api "repos/$repo/commits/$ORT_COMMIT" > "evidence/${repo%%/*}-commit.json"
+            jq -e --arg sha "$ORT_COMMIT" --arg tree "$ORT_TREE" '.sha==$sha and .commit.tree.sha==$tree and .commit.verification.verified==true and .commit.verification.reason=="valid"' "evidence/${repo%%/*}-commit.json"
+          done
+          jq -S '.commit.verification|{signature,payload}' evidence/intel-commit.json > evidence/signed-object.json
+          jq -S '.commit.verification|{signature,payload}' evidence/syntax-syndicate-commit.json | cmp - evidence/signed-object.json
+      - name: Fetch exact original commit from Intel fork without executing fork HEAD
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: intel/onnxruntime
+          ref: 89746dc19a0a1ae59ebf4b16df9acab8f99f3925
+          path: upstream-onnx
+          fetch-depth: 1
+          submodules: false
+          persist-credentials: false
+      - name: Verify commit object, tree and every pinned submodule before build
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C upstream-onnx rev-parse HEAD)" = "$ORT_COMMIT"
+          test "$(git -C upstream-onnx rev-parse HEAD^{tree})" = "$ORT_TREE"
+          git -C upstream-onnx cat-file commit HEAD > evidence/original-commit.txt
+          test "$(git hash-object -t commit evidence/original-commit.txt)" = "$ORT_COMMIT"
+          git -C upstream-onnx fsck --full --no-reflogs 2>&1 | tee evidence/git-fsck.log
+          git -C upstream-onnx ls-tree -r HEAD | awk '$1=="160000"{print $3" "$4}' | sort > evidence/gitlinks.txt
+          cat > evidence/expected-gitlinks.txt <<'EOF'
+          074211759c17c646164d3271ca1d155cc174f78e cmake/external/emsdk
+          7a2ed51a6b682a83e345ff49fc4cfd7ca47550db cmake/external/libprotobuf-mutator
+          b8baa8446686496da4cc8fda09f2b6fe65c2a02c cmake/external/onnx
+          EOF
+          diff -u evidence/expected-gitlinks.txt evidence/gitlinks.txt
+          git -C upstream-onnx -c protocol.file.allow=never submodule update --init --recursive --depth 1
+          git -C upstream-onnx submodule status --recursive | tee evidence/submodules.txt
+          ! grep -Eq '^[+-U]' evidence/submodules.txt
+          test -z "$(git -C upstream-onnx status --porcelain --untracked-files=no)"
+          docker pull "$IMAGE"
+          printf '%s\n' "$IMAGE" > evidence/builder-image.txt
+      - name: Restore exact same-run independently validated GCC toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p toolchain
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name kylin-arm64-gcc-11.5.0-glibc217-toolchain --dir toolchain
+          (cd toolchain && sha256sum -c gcc-11.5.0-arm64.tar.gz.sha256)
+          jq -e '.version=="11.5.0" and .architecture=="aarch64" and .glibc=="2.17" and .compiler_smoke=="PASS"' toolchain/toolchain-receipt.json
+          cp toolchain/toolchain-receipt.json evidence/
+      - name: Build same-version wheel in genuine glibc 2.17 and test actual CPU inference
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/workspace" -w /workspace "$IMAGE" /bin/bash -c '
+            set -euo pipefail
+            test "$(getconf GNU_LIBC_VERSION)" = "glibc 2.17"
+            git config --global --add safe.directory /workspace/upstream-onnx
+            git -C /workspace/upstream-onnx submodule foreach --recursive "git config --global --add safe.directory \$toplevel/\$sm_path"
+            PY=/opt/python/cp311-cp311/bin/python
+            export PATH="/opt/python/cp311-cp311/bin:$PATH"
+            "$PY" -m pip install setuptools==80.9.0 wheel==0.45.1 packaging==25.0 numpy==2.2.6 flatbuffers==25.2.10 cmake==3.31.6 ninja==1.11.1.4
+            tar -xzf /workspace/toolchain/gcc-11.5.0-arm64.tar.gz -C /opt
+            GCC=/opt/gcc-11.5.0-aarch64
+            export CC="$GCC/bin/gcc" CXX="$GCC/bin/g++"
+            export PATH="$GCC/bin:$PATH"
+            export LD_LIBRARY_PATH="$GCC/lib64:$GCC/lib:${LD_LIBRARY_PATH:-}"
+            test "$("$CC" -dumpfullversion)" = 11.5.0
+            test "$("$CXX" -dumpfullversion)" = 11.5.0
+            "$CXX" --version | tee evidence/actual-compiler.txt
+            export PARTYOPS_ONNX_SOURCE=/workspace/upstream-onnx PARTYOPS_BUILD_JOBS=2
+            # Do not override library-local ISA flags (previous Xet regression).
+            bash scripts/build-onnxruntime-manylinux2014.sh arm64 "$PY"
+            "$PY" -m pip install vendor/wheels/arm64/onnxruntime-1.22.1-*.whl
+            cp vendor/wheels/arm64/onnxruntime-1.22.1-*.whl evidence/
+            cp artifacts/source-evidence/onnxruntime-1.22.1-arm64-* evidence/
+            cd /tmp
+            "$PY" -I - <<"PY"
+          import numpy as np, onnxruntime as ort
+          from onnxruntime.capi import _pybind_state
+          assert ort.__version__ == "1.22.1"
+          assert "89746dc" in _pybind_state.get_build_info()
+          def vi(n):
+              b=bytearray()
+              while n>127:
+                  b.append((n&127)|128); n>>=7
+              b.append(n); return bytes(b)
+          def v(f,n): return vi(f<<3)+vi(n)
+          def s(f,b):
+              if isinstance(b,str): b=b.encode()
+              return vi((f<<3)|2)+vi(len(b))+b
+          shape=s(1,v(1,1))+s(1,v(1,3))
+          tensor=v(1,1)+s(2,shape)
+          val=lambda n:s(1,n)+s(2,s(1,tensor))
+          node=s(1,"input")+s(2,"output")+s(4,"Identity")
+          graph=s(1,node)+s(2,"identity")+s(11,val("input"))+s(12,val("output"))
+          model=v(1,9)+s(7,graph)+s(8,v(2,13))
+          sess=ort.InferenceSession(model,providers=["CPUExecutionProvider"])
+          arr=np.array([[1.125,-3.5,0]],dtype=np.float32)
+          np.testing.assert_array_equal(sess.run(None,{"input":arr})[0],arr)
+          print("FRESH_ONNX_CPU_INFERENCE_PASS",_pybind_state.get_build_info())
+          PY
+          ' 2>&1 | tee evidence/build.log
+          grep -F -- "The CXX compiler identification is GNU 11.5.0" evidence/build.log
+          mkdir unpacked
+          unzip -q evidence/*.whl -d unpacked
+          python scripts/verify-linux-elf-glibc.py --root unpacked --max-glibc 2.17 | tee evidence/abi.log
+          echo FRESH_ONNX_WHEEL_ABI_AND_INFERENCE_PASS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: kylin-legacy-arm64-onnx-gcc115-source-build
+          path: evidence
+          if-no-files-found: error
+          retention-days: 14
