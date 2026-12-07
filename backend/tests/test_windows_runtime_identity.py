@@ -429,10 +429,11 @@ def test_win10_arm64_inno_profile_uses_x86_net48_and_build_19045_gate() -> None:
     has_dotnet = installer.split("function HasDotNet48", 1)[1].split(
         "function EnsureDotNet48", 1
     )[0]
-    assert (
-        "#ifdef PartyOpsArm64QA\n       HKLM64,\n#else\n       HKLM32,"
-        in has_dotnet
-    )
+    registry_lines = [line.strip() for line in has_dotnet.splitlines()]
+    qa_registry_index = registry_lines.index("#ifdef PartyOpsArm64QA")
+    assert registry_lines[qa_registry_index + 1] == "HKLM64,"
+    assert registry_lines[qa_registry_index + 2] == "#else"
+    assert registry_lines[qa_registry_index + 3] == "HKLM32,"
 
     ensure_dotnet = installer.split("function EnsureDotNet48", 1)[1].split(
         "function CanLaunchAfterInstall", 1
