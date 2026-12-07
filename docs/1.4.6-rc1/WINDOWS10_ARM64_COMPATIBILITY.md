@@ -88,3 +88,14 @@ The evidence bundle must include OS/build/architecture, candidate installer SHA-
 ## x64 CRT isolation order
 
 The nine-entry native application-only artifact contained one known x64 `vcruntime140_1.dll` in `_internal` (SHA-256 `47b622f5d31d62c5609d2b439ceab507ab3dda8f212969f8a5c968a04f3c3ec5`). This is not an allowed Win10 ARM64 runtime dependency. The existing CRT import auditor is the only permitted path to remove it: it verifies the exact known hash, scans regular and delay-loaded imports, blocks if any PE imports it, verifies native ARM64 `vcruntime140.dll` and `msvcp140.dll`, and only then removes the unused x64 file. The strict whole-bundle PE audit is now sequenced after that removal and before installer compilation; it still rejects every x64, ARM64EC, ARM64X, or misplaced x86 PE in the final candidate. The x86 .NET 4.8 formatter remains the sole x86 exception.
+
+## Native ARM64 full-PDF regression · run 47799563669
+
+The exact-source Windows 11 ARM64 runner completed the full backend suite with the actual PyMuPDF 2.1 wheel before the installer stage was cancelled for the package-audit sequencing correction:
+
+- **2,685 passed, 41 skipped, 7 warnings, 3 subtests passed** in 12m25s.
+- **95.25% line coverage / 92.10% branch coverage**, above the 95% / 92% gates.
+- Receipt: `NATIVE_ARM64_FULL_PDF_BACKEND_REGRESSION_ONLY`, exact source commit `4244f2f3d09b79ecd5e68432880ab0b5a228e57e`, full layout engine true, installer not created, release not ready.
+- One formatter golden-document test was skipped because the hosted runner does not have the required Chinese official-document fonts; this does not count as real WPS/Windows 10 acceptance.
+
+The corrected full pipeline is now running as [47807400038](https://github.com/linsky-dev/PartyOps/actions/runs/47807400038), using the updated assembler and strict PE audit after x64 CRT isolation. It must complete its own native regression, final bundle audit, installer build, and hosted install/uninstall smoke before a build-only candidate is accepted.
