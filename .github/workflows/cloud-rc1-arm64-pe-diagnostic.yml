@@ -1,0 +1,245 @@
+name: RC1 Windows ARM64 PE diagnostic using verified native artifacts
+
+on:
+  push:
+    branches:
+      - qa/rc1-windows10-arm64-compat-20261207
+    paths:
+      - 'qa/vm-lab/arm64-pe-diagnostic-run.json'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rc1-win10-arm64-pe-diagnostic
+  cancel-in-progress: true
+
+jobs:
+  diagnose:
+    name: Reassemble exact-source ARM64 candidate and enumerate every PE architecture
+    runs-on: windows-11-arm
+    timeout-minutes: 90
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Read and verify exact source run and all upstream gates
+        id: source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $config=Get-Content -LiteralPath 'qa/vm-lab/arm64-pe-diagnostic-run.json' -Raw | ConvertFrom-Json
+          if ([string]$config.source_sha -notmatch '^[0-9a-f]{40}$' -or
+              [string]$config.source_run_id -notmatch '^\d+$') {
+            throw 'ARM64_DIAGNOSTIC_SOURCE_CONFIG_INVALID'
+          }
+          $headers=@{Authorization="Bearer $env:GH_TOKEN";Accept='application/vnd.github+json'}
+          $run=Invoke-RestMethod -Headers $headers -Uri "https://api.github.com/repos/$env:GITHUB_REPOSITORY/actions/runs/$($config.source_run_id)"
+          if ($run.head_sha -ne $config.source_sha -or
+              $run.head_branch -ne 'qa/rc1-windows10-arm64-compat-20261207' -or
+              $run.status -ne 'completed') {
+            throw 'ARM64_DIAGNOSTIC_SOURCE_RUN_MISMATCH'
+          }
+          $jobs=Invoke-RestMethod -Headers $headers -Uri $run.jobs_url
+          $required=@(
+            'Build original formatter source as x86 / .NET Framework 4.8',
+            'Exact-source Windows x64 full backend regression and coverage',
+            'Preserve exact-provenance ARM64 components and full PDF wheel before upstream artifacts expire',
+            'Execute x86 .NET formatter host on native Windows 11 ARM64',
+            'Exact-source full PDF wheel integrated with native ARM64 backend (NOT INSTALLER)'
+          )
+          foreach($name in $required) {
+            $job=@($jobs.jobs | Where-Object {$_.name -eq $name})
+            if($job.Count -ne 1 -or $job[0].conclusion -ne 'success') {
+              throw "ARM64_DIAGNOSTIC_UPSTREAM_GATE_FAILED $name"
+            }
+          }
+          "source_sha=$($config.source_sha)" >> $env:GITHUB_OUTPUT
+          "source_run_id=$($config.source_run_id)" >> $env:GITHUB_OUTPUT
+          "SOURCE_SHA=$($config.source_sha)" >> $env:GITHUB_ENV
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ steps.source.outputs.source_sha }}
+          path: packaging-source
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: arm64
+
+      - name: Download exact-source nine-entry application artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: RC1-ARM64-nine-native-entry-APP-ONLY-NOT-INSTALLER-${{ steps.source.outputs.source_sha }}
+          path: ${{ runner.temp }}/arm64-package-inputs/app
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.source.outputs.source_run_id }}
+
+      - name: Download exact-source retained ARM64 components and full PDF wheel
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: RC1-Win10-ARM64-retained-build-inputs-${{ steps.source.outputs.source_sha }}
+          path: ${{ runner.temp }}/arm64-package-inputs
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.source.outputs.source_run_id }}
+
+      - name: Download x86 formatter and Windows 11 ARM64 proxy receipts
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/arm64-package-inputs/formatter" | Out-Null
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP/arm64-package-inputs/formatter-proxy" | Out-Null
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: RC1-Windows10-ARM64-x86-formatter-host-${{ steps.source.outputs.source_sha }}
+          path: ${{ runner.temp }}/arm64-package-inputs/formatter
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.source.outputs.source_run_id }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: RC1-Windows11-ARM64-x86-formatter-emulation-proxy-${{ steps.source.outputs.source_sha }}
+          path: ${{ runner.temp }}/arm64-package-inputs/formatter-proxy
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.source.outputs.source_run_id }}
+
+      - name: Download x64 and native ARM64 full backend regression evidence
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/x64-prepackage-evidence | Out-Null
+          New-Item -ItemType Directory -Force artifacts/arm64-full-regression | Out-Null
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: partyops-rc1-win-x64-secure-pdf21-full-backend-${{ steps.source.outputs.source_sha }}
+          path: artifacts/x64-prepackage-evidence
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.source.outputs.source_run_id }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: RC1-ARM64-full-PDF-regression-NOT-RELEASE-${{ steps.source.outputs.source_sha }}
+          path: artifacts/arm64-full-regression
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.source.outputs.source_run_id }}
+
+      - name: Verify source receipts, coverage gates, and production lock isolation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $x64Root='artifacts/x64-prepackage-evidence'
+          $armRoot='artifacts/arm64-full-regression'
+          foreach($name in @('junit.xml','coverage.json','pytest.log','provenance.json')) {
+            if(-not (Get-ChildItem -LiteralPath $x64Root -Recurse -Filter $name -File | Select-Object -First 1)) { throw "X64_EVIDENCE_MISSING $name" }
+          }
+          foreach($name in @('junit.xml','coverage.json','pytest.log','receipt.json')) {
+            if(-not (Get-ChildItem -LiteralPath $armRoot -Recurse -Filter $name -File | Select-Object -First 1)) { throw "ARM64_EVIDENCE_MISSING $name" }
+          }
+          $xpFile=Get-ChildItem $x64Root -Recurse -Filter provenance.json | Select-Object -First 1
+          $xCov=Get-ChildItem $x64Root -Recurse -Filter coverage.json | Select-Object -First 1
+          $aReceiptFile=Get-ChildItem $armRoot -Recurse -Filter receipt.json | Select-Object -First 1
+          $aCov=Get-ChildItem $armRoot -Recurse -Filter coverage.json | Select-Object -First 1
+          $xp=Get-Content $xpFile.FullName -Raw | ConvertFrom-Json
+          if($xp.source_commit -ne $env:SOURCE_SHA -or $xp.release_ready -or -not $xp.production_files_unchanged) { throw 'X64_PROVENANCE_INVALID' }
+          $ar=Get-Content $aReceiptFile.FullName -Raw | ConvertFrom-Json
+          if($ar.source_commit -ne $env:SOURCE_SHA -or
+             $ar.source_wheel_sha256 -ne 'c117b49cef11815a89f1d3bf6bc137e771ab06dee7fedffb96115c83dbdc40b3' -or
+             $ar.status -ne 'NATIVE_ARM64_FULL_PDF_BACKEND_REGRESSION_ONLY' -or
+             -not $ar.full_layout_engine -or $ar.installer_created -or $ar.release_ready) { throw 'ARM64_REGRESSION_RECEIPT_INVALID' }
+          python scripts/verify-coverage.py $xCov.FullName --line 95 --branch 92
+          if($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/verify-coverage.py $aCov.FullName --line 95 --branch 92
+          if($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $root=Join-Path $env:RUNNER_TEMP 'arm64-package-inputs'
+          foreach($name in @('office','sqlite','ocr','ai','full-pdf-wheel')) {
+            if(-not (Test-Path -LiteralPath (Join-Path $root $name) -PathType Container)) { throw "RETAINED_INPUT_MISSING $name" }
+          }
+          if((git -C packaging-source rev-parse HEAD).Trim() -ne $env:SOURCE_SHA) { throw 'PACKAGING_SOURCE_MISMATCH' }
+
+      - name: Verify x86 formatter provenance and proxy boundary
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'arm64-package-inputs'
+          $fr=Join-Path $root 'formatter'
+          $proxy=Get-Content (Join-Path $root 'formatter-proxy/arm64-x86-emulation-evidence.json') -Raw | ConvertFrom-Json
+          if($proxy.status -ne 'PASS_WINDOWS11_ARM64_X86_FORMATTER_EMULATION_PROXY_ONLY' -or
+             -not $proxy.x86_emulation_confirmed -or $proxy.windows10_arm64_tested -or $proxy.real_wps_tested -or $proxy.release_ready) {
+            throw 'FORMATTER_PROXY_RECEIPT_INVALID'
+          }
+          $record=Get-Content (Join-Path $fr 'source-host.json') -Raw | ConvertFrom-Json
+          $hostExe=Join-Path $fr 'PartyOps.DocumentFormatter.Host.exe'
+          $hash=(Get-FileHash -Algorithm SHA256 $hostExe).Hash.ToLowerInvariant()
+          if($record.platform -ne 'windows' -or $record.architecture -ne 'x86' -or
+             $record.adapter -ne 'dotnet-framework-com-source' -or $record.host_sha256 -ne $hash -or
+             $proxy.formatter_host_sha256 -ne $hash) { throw 'FORMATTER_SOURCE_RECEIPT_INVALID' }
+
+      - name: Assemble exact-source candidate and exercise native document conversion
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'arm64-package-inputs'
+          python scripts/rc1_arm64_assemble_installer.py "$root/app" "$root/office" artifacts/arm64-package "$root/sqlite" "$root/ocr" "$root/ai" "$root/formatter" packaging-source --win10-x86-formatter
+          if($LASTEXITCODE -ne 0) { throw 'ARM64_ASSEMBLY_FAILED' }
+
+      - name: Audit native shared runtime and isolate exact unused x64 CRT
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          python -m pip install 'pefile==2024.8.26'
+          if($LASTEXITCODE -ne 0) { throw 'PEFILE_INSTALL_FAILED' }
+          python scripts/rc1_arm64_crt_import_audit.py artifacts/arm64-package/candidate artifacts/arm64-package/crt-import-audit.json
+          if($LASTEXITCODE -ne 0) { throw 'ARM64_CRT_IMPORT_AUDIT_FAILED' }
+
+      - name: Enumerate every PE architecture without applying an allowlist
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $bundle=(Resolve-Path 'artifacts/arm64-package/candidate').Path
+          $output=(Join-Path (Resolve-Path 'artifacts/arm64-package').Path 'pe-architecture-inventory.json')
+          $code=@'
+          import hashlib, json, runpy, sys
+          from pathlib import Path
+          pe_machine=runpy.run_path("scripts/rc1_arm64_assemble_installer.py")["pe_machine"]
+          bundle=Path(sys.argv[1])
+          rows=[]; mismatches=[]
+          for path in sorted(bundle.rglob("*")):
+              if not path.is_file(): continue
+              machine=pe_machine(path)
+              if machine is None: continue
+              rel=path.relative_to(bundle).as_posix()
+              expected=0x014c if rel.startswith("formatter-host/") else 0xAA64
+              row={"path":rel,"machine":f"0x{machine:04x}","expected":f"0x{expected:04x}",
+                   "sha256":hashlib.sha256(path.read_bytes()).hexdigest(),"size":path.stat().st_size}
+              rows.append(row)
+              if machine != expected: mismatches.append(row)
+          report={"source_commit":sys.argv[3],"status":"DIAGNOSTIC_ONLY_NOT_RELEASE",
+                  "pe_files_audited":len(rows),"mismatches":mismatches,"files":rows,
+                  "installer_created":False,"release_ready":False}
+          Path(sys.argv[2]).write_text(json.dumps(report,indent=2),encoding="utf-8")
+          print(f"PE_DIAGNOSTIC_FILES={len(rows)} MISMATCHES={len(mismatches)}")
+          for item in mismatches: print(f"PE_MISMATCH {item['machine']} {item['path']} sha256={item['sha256']}")
+          '@
+          python -c $code $bundle $output $env:SOURCE_SHA
+          if($LASTEXITCODE -ne 0) { throw 'PE_DIAGNOSTIC_FAILED' }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: RC1-ARM64-PE-DIAGNOSTIC-ONLY-NOT-RELEASE-${{ steps.source.outputs.source_sha }}
+          path: |
+            artifacts/arm64-package/*.json
+            artifacts/arm64-package/*.txt
+            artifacts/arm64-package/*.log
+          if-no-files-found: warn
+          retention-days: 14
