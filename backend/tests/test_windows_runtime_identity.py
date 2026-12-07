@@ -501,6 +501,7 @@ def test_arm64_bundle_pe_audit_accepts_native_payload_and_x86_formatter_only(tmp
         ("_internal/unexpected-x86.dll", 0x014C),
         ("formatter-host/unexpected-x64.dll", 0x8664),
         ("_internal/unexpected-arm64ec.dll", 0xA641),
+        ("_internal/unexpected-arm64x.dll", 0xA64E),
     ],
 )
 def test_arm64_bundle_pe_audit_rejects_wrong_machine_anywhere(
@@ -524,4 +525,21 @@ def test_arm64_bundle_pe_audit_rejects_malformed_mz_payload(tmp_path: Path) -> N
     malformed.write_bytes(b"MZ" + bytes(62))
 
     with pytest.raises(RuntimeError, match="invalid PE offset"):
+        _load_arm64_assembler_for_test().audit_bundle_pe_architectures(bundle)
+
+
+def test_arm64_bundle_pe_audit_rejects_invalid_pe_signature(tmp_path: Path) -> None:
+    bundle = tmp_path / "candidate"
+    bundle.mkdir()
+    _write_minimum_arm64_bundle(bundle)
+    malformed = bundle / "_internal" / "bad-signature.dll"
+    malformed.parent.mkdir(parents=True)
+    data = bytearray(134)
+    data[:2] = b"MZ"
+    data[60:64] = (128).to_bytes(4, "little")
+    data[128:132] = b"PX\\0\\0"
+    data[132:134] = (0xAA64).to_bytes(2, "little")
+    malformed.write_bytes(data)
+
+    with pytest.raises(RuntimeError, match="invalid PE signature"):
         _load_arm64_assembler_for_test().audit_bundle_pe_architectures(bundle)
