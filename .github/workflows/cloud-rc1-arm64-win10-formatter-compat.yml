@@ -581,10 +581,11 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force artifacts | Out-Null
           $vc=Join-Path $env:RUNNER_TEMP 'arm64-package-inputs/prerequisites/vc_redist.arm64.exe'
           $process=Start-Process -FilePath $vc -ArgumentList '/install /quiet /norestart' -Wait -PassThru
           if ($process.ExitCode -notin @(0,1638)) { throw "ARM64_VC_REDIST_BOOTSTRAPPER_FAILED $($process.ExitCode)" }
-          $runtime=Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\arm64' -ErrorAction Stop
+          $runtime=Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64' -ErrorAction Stop
           if ($runtime.Installed -ne 1 -or -not $runtime.Version -or
               -not (Test-Path (Join-Path $env:SystemRoot 'System32/msvcp140_2.dll'))) {
             throw 'ARM64_VC_REDIST_NATIVE_RUNTIME_NOT_READY'
