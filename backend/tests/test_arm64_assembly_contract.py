@@ -1,3 +1,5 @@
+"""Regression coverage for the ARM64 packaging receipt's deferred PE audit gate."""
+
 from __future__ import annotations
 
 import runpy
