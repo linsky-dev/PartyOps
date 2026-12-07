@@ -57,7 +57,7 @@ Source commit: `bdfc7a4ee47cb465b2d8075d865a682dd7f68b3a`
 
 The candidate receipt deliberately remains `release_ready=false`, `windows10_arm64_tested=false`, `real_wps_tested=false`, and `update_channel_enabled=false`. The Windows 11 ARM64 runner is only an emulation/installer proxy. It does **not** prove Windows 10 ARM64 installation, upgrade, rollback, or real WPS automation. Do not publish or distribute this unsigned build-only artifact as a supported Windows 10 ARM64 release.
 
-A lightweight contract-test workflow now runs the Windows ARM64 package identity and Inno Setup profile tests without rebuilding the 443 MB installer when only the test file or this document changes. Latest run [47802215739](https://github.com/linsky-dev/PartyOps/actions/runs/47802215739) passed on 2026-12-07. The added negative cases explicitly reject ARM64X and malformed PE signatures as well as x64 and misplaced x86 images.
+A lightweight contract-test workflow now runs the Windows ARM64 package identity and Inno Setup profile tests without rebuilding the 443 MB installer when only the test file or this document changes. Latest run [47802215739](https://github.com/linsky-dev/PartyOps/actions/runs/47802215739) passed on 2026-12-07 (**75 tests passed**). The added negative cases explicitly reject ARM64X and malformed PE signatures as well as x64 and misplaced x86 images.
 
 
 ## Latest exact-source rebuild · run 47799563669
