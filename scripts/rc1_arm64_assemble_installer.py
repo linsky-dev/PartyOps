@@ -95,6 +95,31 @@ def audit_bundle_pe_architectures(bundle):
     return rows
 
 
+def build_integration_receipt(receipt, pdf_sha256, win10_x86_formatter):
+    """Build the pre-CRT integration receipt; final PE status is filled by a later gate."""
+    integration = {
+        "status": (
+            "ARM64_NATIVE_APP_X86_DOTNET48_FORMATTER_HOST_INTEGRATION_PASS_BUILD_ONLY"
+            if win10_x86_formatter else "ARM64_NATIVE_APP_OFFICE_INTEGRATION_PASS_BUILD_ONLY"
+        ),
+        "source_commit": receipt["source_commit"],
+        "pdf_sha256": pdf_sha256,
+        "pe_architecture_audit": "PENDING_POST_CRT_ISOLATION",
+        "installer_created": False,
+        "release_ready": False,
+        "update_channel_enabled": False,
+    }
+    if win10_x86_formatter:
+        integration.update({
+            "formatter_host_architecture": "x86",
+            "formatter_target_framework": "v4.8",
+            "windows10_arm64_tested": False,
+            "windows11_arm64_x86_emulation_proxy_tested": True,
+            "real_wps_tested": False,
+        })
+    return integration
+
+
 def main():
     args = list(sys.argv[1:])
     win10_x86_formatter = "--win10-x86-formatter" in args
@@ -255,23 +280,7 @@ def main():
     (out / "recovery-help.txt").write_bytes(result.stdout)
     (out / "recovery-stderr.txt").write_bytes(result.stderr)
     require(result.returncode == 0 and b"desktop-reset" in result.stdout, "frozen recovery")
-    integration = {
-        "status": (
-            "ARM64_NATIVE_APP_X86_DOTNET48_FORMATTER_HOST_INTEGRATION_PASS_BUILD_ONLY"
-            if win10_x86_formatter else "ARM64_NATIVE_APP_OFFICE_INTEGRATION_PASS_BUILD_ONLY"
-        ),
-        "source_commit": receipt["source_commit"], "pdf_sha256": digest(pdf),
-        "pe_architecture_audit": "PENDING_POST_CRT_ISOLATION",
-        "installer_created": False, "release_ready": False, "update_channel_enabled": False
-    }
-    if win10_x86_formatter:
-        integration.update({
-            "formatter_host_architecture": "x86",
-            "formatter_target_framework": "v4.8",
-            "windows10_arm64_tested": False,
-            "windows11_arm64_x86_emulation_proxy_tested": True,
-            "real_wps_tested": False
-        })
+    integration = build_integration_receipt(receipt, digest(pdf), win10_x86_formatter)
     (out / "integration-receipt.json").write_text(json.dumps(integration, indent=2), encoding="utf-8")
 
 
