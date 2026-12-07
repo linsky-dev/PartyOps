@@ -7,6 +7,7 @@ on:
     paths-ignore:
       - 'qa/vm-lab/scripts/verify-windows-arm64-x86-formatter-host.ps1'
       - '.github/workflows/cloud-rc1-arm64-win10-formatter-compat.yml'
+      - '.github/workflows/cloud-rc1-arm64-repackage-verified-run.yml'
       - '.github/workflows/cloud-rc1-arm64-win10-retest.yml'
       - '.github/workflows/cloud-rc1-win10-arm64-contract-tests.yml'
       - 'backend/tests/test_windows_runtime_identity.py'
