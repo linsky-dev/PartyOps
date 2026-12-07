@@ -9,9 +9,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import platform_info, update_executor
+from app import package_selftest, platform_info, update_executor
 from app import windows_runtime_identity as identity
 from app.routers import updates
+
+
+def test_windows_arm64_accepts_only_x86_net48_formatter_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ARM64 main process may run the unchanged x86/.NET 4.8 formatter under x86 emulation."""
+    monkeypatch.setattr(package_selftest.os, "name", "nt")
+    monkeypatch.setattr(package_selftest.sys, "maxsize", 2**63 - 1)
+    monkeypatch.setattr(package_selftest.platform, "machine", lambda: "ARM64")
+
+    assert package_selftest._source_formatter_architecture() == "x64"
+    assert package_selftest._source_formatter_architecture_compatible("x86") is True
+    assert package_selftest._source_formatter_architecture_compatible("amd64") is False
+    assert package_selftest._source_formatter_architecture_compatible("arm64") is False
 
 
 def make_bundle(tmp_path: Path, *, machine=0x014C, package="windows7", profile="legacy-core", architecture="x86"):
