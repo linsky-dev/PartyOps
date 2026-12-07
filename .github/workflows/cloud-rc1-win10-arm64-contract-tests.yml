@@ -55,7 +55,7 @@ jobs:
           $python = Join-Path $PWD 'backend/.venv/Scripts/python.exe'
           Push-Location backend
           try {
-            & $python -m pytest tests/test_windows_runtime_identity.py -q
+            & $python -m pytest tests/test_windows_runtime_identity.py tests/test_official_format_source_host.py -q
             if ($LASTEXITCODE -ne 0) { throw '[WIN10_ARM64_IDENTITY_CONTRACT_TESTS_FAILED]' }
           } finally {
             Pop-Location
