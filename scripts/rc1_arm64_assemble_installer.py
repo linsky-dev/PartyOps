@@ -40,8 +40,23 @@ def arm64(path):
         require(f.read(6) == b"PE\0\0\x64\xaa", "not ARM64: " + path.name)
 
 
+def i386(path):
+    with path.open("rb") as f:
+        b = f.read(64)
+        require(len(b) == 64 and b[:2] == b"MZ", "invalid formatter PE")
+        offset = struct.unpack_from("<I", b, 60)[0]
+        require(64 <= offset <= 1024 * 1024, "invalid formatter PE offset")
+        f.seek(offset)
+        require(f.read(6) == b"PE\0\0\x4c\x01", "formatter host is not x86")
+
+
 def main():
-    a, o, out = (pathlib.Path(x).resolve() for x in sys.argv[1:4])
+    args = list(sys.argv[1:])
+    win10_x86_formatter = "--win10-x86-formatter" in args
+    if win10_x86_formatter:
+        args.remove("--win10-x86-formatter")
+    require(len(args) == 8, "expected app, office, output, sqlite, ocr, ai, formatter, repo inputs")
+    a, o, out = (pathlib.Path(x).resolve() for x in args[:3])
     out.mkdir(parents=True, exist_ok=False)
     receipt = load(one(a, "receipt.json"))
     require(receipt["source_commit"] == os.environ["SOURCE_SHA"]
@@ -95,7 +110,7 @@ def main():
         "installer_created": False, "release_ready": False, "update_channel_enabled": False,
         "remaining": ["OCR", "SQLite pinned runtime", "formatter and .NET", "local AI", "installer and package identity", "target OS acceptance"]
     }, indent=2), encoding="utf-8")
-    sqlite_input, ocr_input, ai_input, formatter_input, repo = (pathlib.Path(x).resolve() for x in sys.argv[4:])
+    sqlite_input, ocr_input, ai_input, formatter_input, repo = (pathlib.Path(x).resolve() for x in args[3:])
     sqlite = load(one(sqlite_input, "SOURCE.json"))
     require(sqlite["architecture"] == "arm64" and sqlite["version"] == "3.53.4"
             and sqlite["status"] == "NATIVE_SQLITE_INPUT_PASS_ONLY" and not sqlite["release_ready"], "SQLite receipt")
@@ -133,11 +148,30 @@ def main():
         if p.is_file() and p.name.lower().startswith(("license", "notice")):
             shutil.copy2(p, ai_notices / p.name)
     formatter = load(one(formatter_input, "receipt.json"))
-    require(formatter["source_commit"] == "5ea9c6a128f3d8aa71ff77e7e549f4fbd6115fdb"
-            and formatter["status"] == "WINDOWS_ARM64_ANYCPU_FORMATTER_HOST_SELFTEST_PASS_ONLY"
-            and formatter["native_clr_probe"] and not formatter["release_ready"], "formatter receipt")
     formatter_root = one(formatter_input, "source-host.json").parent
-    require(digest(formatter_root / "PartyOps.DocumentFormatter.Host.exe") == formatter["host_sha256"], "formatter hash")
+    formatter_host = formatter_root / "PartyOps.DocumentFormatter.Host.exe"
+    formatter_record = load(formatter_root / "source-host.json")
+    if win10_x86_formatter:
+        require(formatter["source_commit"] == os.environ["SOURCE_SHA"]
+                and formatter["status"] == "WINDOWS_ARM64_WIN10_X86_FORMATTER_HOST_EMULATION_PASS_ONLY"
+                and formatter["x86_build_selftest_passed"] is True
+                and formatter["x86_emulation_probe"] is True
+                and formatter["native_clr_probe"] is False
+                and formatter["windows10_arm64_tested"] is False
+                and formatter["real_wps_tested"] is False
+                and formatter["release_ready"] is False, "Win10 ARM64 x86 formatter receipt")
+        require(formatter_record["platform"] == "windows"
+                and formatter_record["architecture"] == "x86"
+                and formatter_record["adapter"] == "dotnet-framework-com-source"
+                and formatter_record["source_project"] == "PartyOps.DocumentFormatter.AddIn"
+                and len(formatter_record["features"]) == 6
+                and formatter_record["capabilities"] == 25, "x86 formatter source record")
+        i386(formatter_host)
+    else:
+        require(formatter["source_commit"] == "5ea9c6a128f3d8aa71ff77e7e549f4fbd6115fdb"
+                and formatter["status"] == "WINDOWS_ARM64_ANYCPU_FORMATTER_HOST_SELFTEST_PASS_ONLY"
+                and formatter["native_clr_probe"] and not formatter["release_ready"], "formatter receipt")
+    require(digest(formatter_host) == formatter["host_sha256"], "formatter hash")
     shutil.copytree(formatter_root, bundle / "formatter-host")
     for relative in ("packaging/windows/partyops.ico", "packaging/uos/update-public-key.txt"):
         p = repo / relative
@@ -147,9 +181,18 @@ def main():
     shutil.copy2(images[0], bundle / "partyops-1024.png")
     for name in ("README.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(repo / name, bundle / name)
-    (bundle / "QA-CANDIDATE-ONLY.txt").write_text(
-        "Unsigned Windows 11 ARM64 QA only. Production update channel disabled. "
-        "Native WPS and Windows 10 ARM64 NOT accepted. No production use.\n", encoding="utf-8")
+    if win10_x86_formatter:
+        qa_note = (
+            "Unsigned Windows ARM64 QA candidate using an x86 .NET Framework 4.8 formatter helper. "
+            "Windows 10 ARM64 guest and real WPS NOT accepted; Windows 11 ARM64 x86 emulation is proxy only. "
+            "Production update channel disabled. No production use.\n"
+        )
+    else:
+        qa_note = (
+            "Unsigned Windows 11 ARM64 QA only. Production update channel disabled. "
+            "Native WPS and Windows 10 ARM64 NOT accepted. No production use.\n"
+        )
+    (bundle / "QA-CANDIDATE-ONLY.txt").write_text(qa_note, encoding="utf-8")
     for name, value in (("sqlite", sqlite), ("ocr", ocr), ("ai", ai), ("formatter", formatter)):
         (out / (name + "-input.json")).write_text(json.dumps(value, indent=2), encoding="utf-8")
     converted = out / "converted"
@@ -164,11 +207,23 @@ def main():
     (out / "recovery-help.txt").write_bytes(result.stdout)
     (out / "recovery-stderr.txt").write_bytes(result.stderr)
     require(result.returncode == 0 and b"desktop-reset" in result.stdout, "frozen recovery")
-    (out / "integration-receipt.json").write_text(json.dumps({
-        "status": "ARM64_NATIVE_APP_OFFICE_INTEGRATION_PASS_BUILD_ONLY",
+    integration = {
+        "status": (
+            "ARM64_NATIVE_APP_X86_DOTNET48_FORMATTER_HOST_INTEGRATION_PASS_BUILD_ONLY"
+            if win10_x86_formatter else "ARM64_NATIVE_APP_OFFICE_INTEGRATION_PASS_BUILD_ONLY"
+        ),
         "source_commit": receipt["source_commit"], "pdf_sha256": digest(pdf),
         "installer_created": False, "release_ready": False, "update_channel_enabled": False
-    }, indent=2), encoding="utf-8")
+    }
+    if win10_x86_formatter:
+        integration.update({
+            "formatter_host_architecture": "x86",
+            "formatter_target_framework": "v4.8",
+            "windows10_arm64_tested": False,
+            "windows11_arm64_x86_emulation_proxy_tested": True,
+            "real_wps_tested": False
+        })
+    (out / "integration-receipt.json").write_text(json.dumps(integration, indent=2), encoding="utf-8")
 
 
 if __name__ == "__main__":
