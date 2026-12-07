@@ -103,3 +103,11 @@ The corrected full pipeline is now running as [47807400038](https://github.com/l
 ## Latest x86 formatter emulation proxy · run 47807400038
 
 The exact proxy receipt records host architecture `Arm64`, formatter process machine `I386`, native machine `ARM64`, x86 .NET Framework Release `533509` (minimum 528372), and a passing formatter self-test. The host binary hash is bound to the x86 formatter artifact. The receipt explicitly keeps `windows10_arm64_tested=false`, `real_wps_tested=false`, and `release_ready=false`; this remains a Windows 11 ARM64 emulation proxy only.
+
+## Latest full candidate rebuild · run 47820256661
+
+- x86/.NET Framework 4.8 formatter source build: PASS.
+- Exact-provenance ARM64 components and full-PDF wheel retention: PASS.
+- Native Windows 11 ARM64 x86 formatter emulation proxy: PASS.
+- Windows x64 full backend regression: **2,697 passed, 41 skipped, 7 warnings, 3 subtests passed** in 560.90 seconds. The previous run's lone failure was a pre-existing test-harness assertion that inspected the first captured task query; the test now matches the unique global-search bind parameter and asserts the SQL limit on that exact query.
+- Native ARM64 full-PDF integration is now building the pinned native crypto/dependency closure. The final candidate bundle, CRT isolation, whole-bundle PE audit, installer, and install/uninstall smoke have not yet completed.
