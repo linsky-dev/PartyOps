@@ -50,6 +50,51 @@ def i386(path):
         require(f.read(6) == b"PE\0\0\x4c\x01", "formatter host is not x86")
 
 
+def pe_machine(path):
+    """Return the PE Machine field; reject truncated or malformed MZ executables."""
+    with path.open("rb") as f:
+        header = f.read(64)
+        if len(header) < 2 or header[:2] != b"MZ":
+            return None
+        require(len(header) == 64, "truncated PE header: " + path.name)
+        offset = struct.unpack_from("<I", header, 60)[0]
+        require(64 <= offset <= 1024 * 1024 and offset <= path.stat().st_size - 6,
+                "invalid PE offset: " + path.name)
+        f.seek(offset)
+        pe = f.read(6)
+    require(len(pe) == 6 and pe[:4] == b"PE\\0\\0", "invalid PE signature: " + path.name)
+    return struct.unpack_from("<H", pe, 4)[0]
+
+
+def audit_bundle_pe_architectures(bundle):
+    """Win10 ARM64 supports x86 emulation, not x64; x86 PE is confined to formatter-host."""
+    rows = []
+    for path in sorted(bundle.rglob("*")):
+        if not path.is_file():
+            continue
+        machine = pe_machine(path)
+        if machine is None:
+            continue
+        relative = path.relative_to(bundle).as_posix()
+        if relative.startswith("formatter-host/"):
+            require(machine == 0x014C,
+                    f"unexpected PE architecture 0x{machine:04x}: {relative}; formatter helpers must be x86")
+            architecture = "x86"
+        else:
+            require(machine == 0xAA64,
+                    f"unexpected PE architecture 0x{machine:04x}: {relative}; native ARM64 required")
+            architecture = "arm64"
+        rows.append({
+            "path": relative,
+            "architecture": architecture,
+            "machine": f"0x{machine:04x}",
+            "sha256": digest(path),
+            "size": path.stat().st_size,
+        })
+    require(len(rows) >= 9, "ARM64_PE_ARCHITECTURE_AUDIT_TOO_FEW_FILES")
+    return rows
+
+
 def main():
     args = list(sys.argv[1:])
     win10_x86_formatter = "--win10-x86-formatter" in args
@@ -181,6 +226,19 @@ def main():
     shutil.copy2(images[0], bundle / "partyops-1024.png")
     for name in ("README.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(repo / name, bundle / name)
+
+    # Scan every executable image, not just the named entrypoints. Windows 10
+    # on Arm can emulate x86 but cannot run x64 user-mode binaries. The only
+    # intentional x86 PE files are the original .NET Framework 4.8 formatter
+    # helper and its managed add-in, both isolated under formatter-host/.
+    pe_rows = audit_bundle_pe_architectures(bundle)
+    (out / "pe-architecture-audit.json").write_text(json.dumps({
+        "source_commit": receipt["source_commit"],
+        "status": "PASS_ARM64_WITH_X86_FORMATTER_ONLY",
+        "files_audited": len(pe_rows),
+        "files": pe_rows,
+    }, indent=2), encoding="utf-8")
+
     if win10_x86_formatter:
         qa_note = (
             "Unsigned Windows ARM64 QA candidate using an x86 .NET Framework 4.8 formatter helper. "
@@ -213,6 +271,8 @@ def main():
             if win10_x86_formatter else "ARM64_NATIVE_APP_OFFICE_INTEGRATION_PASS_BUILD_ONLY"
         ),
         "source_commit": receipt["source_commit"], "pdf_sha256": digest(pdf),
+        "pe_architecture_audit": "PASS_ARM64_WITH_X86_FORMATTER_ONLY",
+        "pe_files_audited": len(pe_rows),
         "installer_created": False, "release_ready": False, "update_channel_enabled": False
     }
     if win10_x86_formatter:
