@@ -140,11 +140,16 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference='Stop'
-          foreach($root in @('artifacts/x64-prepackage-evidence','artifacts/arm64-full-regression')) {
-            foreach($name in @('junit.xml','coverage.json','pytest.log','receipt.json')) {
-              if(-not (Get-ChildItem -LiteralPath $root -Recurse -Filter $name -File | Select-Object -First 1)) {
-                throw "ARM64_REPACKAGE_EVIDENCE_MISSING $root/$name"
-              }
+          $x64Root='artifacts/x64-prepackage-evidence'
+          $armRoot='artifacts/arm64-full-regression'
+          foreach($name in @('junit.xml','coverage.json','pytest.log','provenance.json')) {
+            if(-not (Get-ChildItem -LiteralPath $x64Root -Recurse -Filter $name -File | Select-Object -First 1)) {
+              throw "ARM64_REPACKAGE_X64_EVIDENCE_MISSING $name"
+            }
+          }
+          foreach($name in @('junit.xml','coverage.json','pytest.log','receipt.json')) {
+            if(-not (Get-ChildItem -LiteralPath $armRoot -Recurse -Filter $name -File | Select-Object -First 1)) {
+              throw "ARM64_REPACKAGE_ARM64_EVIDENCE_MISSING $name"
             }
           }
           $x64=Get-ChildItem 'artifacts/x64-prepackage-evidence' -Recurse -Filter provenance.json | Select-Object -First 1
@@ -157,6 +162,7 @@ jobs:
           }
           $armReceipt=Get-Content $arm.FullName -Raw | ConvertFrom-Json
           if($armReceipt.source_commit -ne $env:SOURCE_SHA -or
+             $armReceipt.source_wheel_sha256 -ne 'c117b49cef11815a89f1d3bf6bc137e771ab06dee7fedffb96115c83dbdc40b3' -or
              $armReceipt.status -ne 'NATIVE_ARM64_FULL_PDF_BACKEND_REGRESSION_ONLY' -or
              -not $armReceipt.full_layout_engine -or $armReceipt.installer_created -or $armReceipt.release_ready) {
             throw 'ARM64_REPACKAGE_NATIVE_REGRESSION_RECEIPT_INVALID'
