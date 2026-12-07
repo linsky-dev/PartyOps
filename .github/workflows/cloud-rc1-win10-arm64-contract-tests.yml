@@ -7,6 +7,7 @@ on:
     paths:
       - 'backend/tests/test_windows_runtime_identity.py'
       - 'backend/tests/test_official_format_source_host.py'
+      - 'backend/tests/test_arm64_assembly_contract.py'
       - 'backend/app/windows_runtime_identity.py'
       - 'packaging/windows/PartyOps.iss'
       - 'scripts/rc1_arm64_assemble_installer.py'
@@ -55,7 +56,7 @@ jobs:
           $python = Join-Path $PWD 'backend/.venv/Scripts/python.exe'
           Push-Location backend
           try {
-            & $python -m pytest tests/test_windows_runtime_identity.py tests/test_official_format_source_host.py -q
+            & $python -m pytest tests/test_windows_runtime_identity.py tests/test_official_format_source_host.py tests/test_arm64_assembly_contract.py -q
             if ($LASTEXITCODE -ne 0) { throw '[WIN10_ARM64_IDENTITY_CONTRACT_TESTS_FAILED]' }
           } finally {
             Pop-Location
