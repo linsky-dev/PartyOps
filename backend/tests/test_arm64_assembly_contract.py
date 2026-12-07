@@ -132,6 +132,16 @@ def test_office_pruning_fails_closed_on_launcher_hash_mismatch(tmp_path: Path) -
     assert launcher.is_file()
 
 
+def test_installed_smoke_exercises_office_conversion_after_vc_runtime_install() -> None:
+    smoke = (REPOSITORY_ROOT / "scripts/rc1-windows10-arm64-converged-smoke.ps1").read_text(encoding="utf-8")
+
+    assert "msvcp140_2.dll" in smoke
+    assert "office-runtime/program/soffice.com" in smoke
+    assert "--convert-to','pdf'" in smoke
+    assert "installed_office_conversion_passed" in smoke
+    assert "installed_office_pdf_sha256" in smoke
+
+
 def test_win10_arm64_installer_installs_and_verifies_native_vc_runtime() -> None:
     installer = (REPOSITORY_ROOT / "packaging/windows/PartyOps.iss").read_text(encoding="utf-8")
     workflow = (REPOSITORY_ROOT / ".github/workflows/cloud-rc1-arm64-win10-formatter-compat.yml").read_text(encoding="utf-8")
