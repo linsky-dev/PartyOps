@@ -761,6 +761,8 @@ jobs:
             artifacts/arm64-package/*.json
             artifacts/arm64-package/*.txt
             artifacts/arm64-package/*.log
+            artifacts/arm64-package/installer-prerequisites/vc-redist-evidence.json
+            artifacts/arm64-vc-redist-proxy.json
             ${{ runner.temp }}/arm64-install-evidence
           if-no-files-found: warn
           retention-days: 14
