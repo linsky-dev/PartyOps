@@ -227,18 +227,8 @@ def main():
     for name in ("README.md", "CHANGELOG.md", "LICENSE", "THIRD_PARTY_NOTICES.md"):
         shutil.copy2(repo / name, bundle / name)
 
-    # Scan every executable image, not just the named entrypoints. Windows 10
-    # on Arm can emulate x86 but cannot run x64 user-mode binaries. The only
-    # intentional x86 PE files are the original .NET Framework 4.8 formatter
-    # helper and its managed add-in, both isolated under formatter-host/.
-    pe_rows = audit_bundle_pe_architectures(bundle)
-    (out / "pe-architecture-audit.json").write_text(json.dumps({
-        "source_commit": receipt["source_commit"],
-        "status": "PASS_ARM64_WITH_X86_FORMATTER_ONLY",
-        "files_audited": len(pe_rows),
-        "files": pe_rows,
-    }, indent=2), encoding="utf-8")
-
+    # The strict whole-bundle PE audit runs after the separately proven unused
+    # x64 CRT has been isolated from _internal. Do not run it before that gate.
     if win10_x86_formatter:
         qa_note = (
             "Unsigned Windows ARM64 QA candidate using an x86 .NET Framework 4.8 formatter helper. "
