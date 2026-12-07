@@ -19,6 +19,11 @@ AppSupportURL=https://www.partyops.cn/guide
 AppUpdatesURL=https://www.partyops.cn/
 DefaultDirName={code:GetSuggestedProgramDir}
 DefaultGroupName=党建智办
+#ifdef PartyOpsArm64Win10QA
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+MinVersion=10.0.19045
+#else
 #ifdef PartyOpsArm64QA
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
@@ -34,6 +39,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=6.1sp1
 #else
 MinVersion=10.0
+#endif
 #endif
 #endif
 PrivilegesRequired=admin
@@ -95,7 +101,9 @@ Name: "{commonappdata}\PartyOps-System"; Permissions: admins-full system-full
 ; Separate streams avoid decompressing hundreds of MB on random access.
 Source: "{#SourcePath}\validate-install-path.ps1"; Flags: dontcopy solidbreak
 #ifndef PartyOpsArm64QA
+#ifndef PartyOpsArm64Win10QA
 Source: "{#BuildRoot}\prerequisites\ndp48-x86-x64-allos-enu.exe"; Flags: dontcopy solidbreak
+#endif
 #endif
 Source: "{#BuildRoot}\*"; Excludes: "PartyOpsUpdater.exe,PartyOpsUpdaterService.exe,prerequisites\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion solidbreak
 ; 主机应用内升级期间这两个进程仍承载事务。Windows 不能覆盖正在运行的
@@ -190,10 +198,14 @@ var
 const
   PartyOpsAppId = '{1C8EFC63-CAFC-46EF-A5E3-D3D119B5BB3A}';
   ClassesPrefix = 'Software\Classes\';
+#ifdef PartyOpsArm64Win10QA
+  DotNet48ReleaseMinimum = 528372;
+#else
 #ifdef PartyOpsArm64QA
   DotNet48ReleaseMinimum = 533320;
 #else
   DotNet48ReleaseMinimum = 528040;
+#endif
 #endif
   DotNet48InstallerName = 'ndp48-x86-x64-allos-enu.exe';
   DotNet48InstallerSha256 = '0A3A390C47E639D0F7FC65B21195FEE6B7F65B066F80F70C60FAB191D14B7E40';
@@ -224,6 +236,10 @@ begin
   Result := '';
   if HasDotNet48 then
     exit;
+#ifdef PartyOpsArm64Win10QA
+  Result := '[DOTNET48_X86_ARM64_REQUIRED] 此 Windows ARM64 兼容包需要 x86 .NET Framework 4.8 运行时。Windows 10 ARM64 使用系统自带的 x86 仿真和 .NET Framework 4.8；请先修复 Windows 组件后重试。';
+  exit;
+#else
 #ifdef PartyOpsArm64QA
   Result := '[DOTNET481_ARM64_REQUIRED] 此 Windows 11 ARM64 测试包需要原生 .NET Framework 4.8.1。请先通过 Windows 更新安装并重启。';
   exit;
@@ -275,6 +291,7 @@ begin
     NeedsRestart := True;
     DotNet48RestartRequired := True;
   end;
+#endif
 #endif
 end;
 
@@ -334,6 +351,22 @@ begin
       ErrorMessage := '[WIN7_UCRT_REQUIRED] 未检测到 Universal CRT。请安装微软 Universal C Runtime 更新并重启，再运行 PartyOps。';
       exit;
     end;
+  end;
+  Result := True;
+end;
+#endif
+
+#ifdef PartyOpsArm64Win10QA
+function ValidateWindows10Arm64Prerequisites(var ErrorMessage: String): Boolean;
+var
+  Version: TWindowsVersion;
+begin
+  Result := False;
+  GetWindowsVersionEx(Version);
+  if (Version.Major <> 10) or (Version.Minor <> 0) or (Version.Build < 19045) then
+  begin
+    ErrorMessage := '[WINDOWS_ARM64_BUILD_19045_REQUIRED] 此安装包要求 Windows 10 22H2 ARM64（内部版本 19045）或更新版本。';
+    exit;
   end;
   Result := True;
 end;
@@ -1704,11 +1737,23 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 #ifdef PartyOpsLegacy
 var
   RegistryError: String;
+#else
+#ifdef PartyOpsArm64Win10QA
+var
+  RegistryError: String;
+#endif
 #endif
 begin
   Result := ValidateUpgradeLocations;
   if Result <> '' then
     exit;
+#ifdef PartyOpsArm64Win10QA
+  if not ValidateWindows10Arm64Prerequisites(RegistryError) then
+  begin
+    Result := RegistryError;
+    exit;
+  end;
+#endif
   if (PreviousUnavailableBusinessDataDir <> '') and
      not (UnavailableDataAcknowledged or
        (CompareText(ExpandConstant('{param:ALLOWMISSINGDATA|0}'), '1') = 0)) then

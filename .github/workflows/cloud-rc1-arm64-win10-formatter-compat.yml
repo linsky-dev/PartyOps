@@ -1,0 +1,134 @@
+name: RC1 Windows ARM64 Win10 x86 formatter compatibility
+
+on:
+  push:
+    branches:
+      - qa/rc1-windows10-arm64-compat-20261207
+  pull_request:
+    branches:
+      - qa/rc1-windows-interactive-wizard-fix-20261126
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rc1-windows10-arm64-formatter-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+  PYTHONUTF8: '1'
+
+jobs:
+  x86-formatter-build:
+    name: Build original formatter source as x86 / .NET Framework 4.8
+    runs-on: windows-2022
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Build the unchanged C# formatter source for x86
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $project = Get-Content -LiteralPath 'packaging/windows/formatter-host/PartyOps.DocumentFormatter.Host.csproj' -Raw
+          if ($project -notmatch '<TargetFrameworkVersion>v4\.8</TargetFrameworkVersion>') {
+            throw '[WIN10_ARM64_FORMATTER_TARGET_NOT_NET48]'
+          }
+          & scripts/build-document-formatter-host.ps1 -Platform x86 -StageDirectory 'artifacts/formatter-host-x86'
+          if ($LASTEXITCODE -ne 0) { throw '[WIN10_ARM64_X86_FORMATTER_BUILD_FAILED]' }
+          $root = (Resolve-Path 'artifacts/formatter-host-x86').Path
+          $record = Get-Content -LiteralPath (Join-Path $root 'source-host.json') -Raw | ConvertFrom-Json
+          $host = Join-Path $root 'PartyOps.DocumentFormatter.Host.exe'
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $host).Hash.ToLowerInvariant()
+          if ($record.platform -ne 'windows' -or $record.architecture -ne 'x86' -or
+              $record.adapter -ne 'dotnet-framework-com-source' -or $record.host_sha256 -ne $hash) {
+            throw '[WIN10_ARM64_X86_FORMATTER_BUILD_RECEIPT_INVALID]'
+          }
+          if (-not (Test-Path -LiteralPath (Join-Path $root 'PartyOps.DocumentFormatter.AddIn.dll'))) {
+            throw '[WIN10_ARM64_X86_FORMATTER_RULES_MISSING]'
+          }
+          Write-Output "WIN10_ARM64_X86_FORMATTER_HOST_SHA256=$hash"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: RC1-Windows10-ARM64-x86-formatter-host-${{ env.SOURCE_SHA }}
+          path: artifacts/formatter-host-x86/
+          if-no-files-found: error
+          retention-days: 14
+
+  arm64-x86-emulation-probe:
+    name: Execute x86 .NET formatter host on native Windows 11 ARM64
+    needs: x86-formatter-build
+    runs-on: windows-11-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: RC1-Windows10-ARM64-x86-formatter-host-${{ env.SOURCE_SHA }}
+          path: artifacts/formatter-host-x86
+
+      - name: Verify actual x86 emulation, .NET 4.8 x86 view and formatter self-test
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & qa/vm-lab/scripts/verify-windows-arm64-x86-formatter-host.ps1 -FormatterRoot 'artifacts/formatter-host-x86' -OutputReceipt 'artifacts/arm64-x86-emulation-evidence.json'
+          if ($LASTEXITCODE -ne 0) { throw '[WIN10_ARM64_X86_EMULATION_PROBE_FAILED]' }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: RC1-Windows11-ARM64-x86-formatter-emulation-proxy-${{ env.SOURCE_SHA }}
+          path: artifacts/arm64-x86-emulation-evidence.json
+          if-no-files-found: warn
+          retention-days: 14
+
+  backend-contract-tests:
+    name: Windows ARM64 package identity and formatter architecture contracts
+    runs-on: windows-2025
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.SOURCE_SHA }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Install the locked backend test environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check 'uv==0.11.7'
+          if ($LASTEXITCODE -ne 0) { throw '[UV_INSTALL_FAILED]' }
+          uv sync --project backend --locked --no-install-project --group dev
+          if ($LASTEXITCODE -ne 0) { throw '[BACKEND_LOCKED_ENVIRONMENT_FAILED]' }
+
+      - name: Run Windows package identity and formatter-host architecture tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Push-Location backend
+          try {
+            & '.venv/Scripts/python.exe' -m pytest tests/test_windows_runtime_identity.py tests/test_package_selftest.py -q
+            if ($LASTEXITCODE -ne 0) { throw '[WIN10_ARM64_COMPATIBILITY_CONTRACT_TESTS_FAILED]' }
+          } finally {
+            Pop-Location
+          }

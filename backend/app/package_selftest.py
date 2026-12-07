@@ -154,6 +154,18 @@ def _source_formatter_architecture() -> str:
     return "arm64" if machine in {"arm64", "aarch64"} else "amd64"
 
 
+def _source_formatter_architecture_compatible(record_architecture: object) -> bool:
+    """Windows ARM64 可通过 x86 仿真运行 .NET Framework 4.8 排版宿主。"""
+
+    if record_architecture == _source_formatter_architecture():
+        return True
+    return (
+        os.name == "nt"
+        and record_architecture == "x86"
+        and platform.machine().lower() in {"arm64", "aarch64"}
+    )
+
+
 def _validate_mac_object_record(host: Path, record: dict[str, object]) -> dict[str, object]:
     """离线来源/资源自检，不把原声明能力当作目标包功能验收。"""
     architecture = _source_formatter_architecture()
@@ -481,7 +493,7 @@ def _validate_source_formatter_record(
             and not _allow_pinned_rc6_linux_preview(host_binary, source_record, record))
         or record.get("source_snapshot_files") != FORMATTER_SOURCE_SNAPSHOT_FILES
         or record.get("platform") != _source_formatter_platform()
-        or record.get("architecture") != _source_formatter_architecture()
+        or not _source_formatter_architecture_compatible(record.get("architecture"))
         or record.get("features") != expected_features
         or record.get("capabilities") != 25
         or record.get("host_sha256") != _sha256(host_binary)
@@ -558,7 +570,7 @@ def _validate_source_formatter_evidence(
         or payload.get("timezone") != "Asia/Shanghai"
         or not str(payload.get("verified_at", "")).endswith("+08:00")
         or payload.get("platform") != _source_formatter_platform()
-        or payload.get("architecture") != _source_formatter_architecture()
+        or not _source_formatter_architecture_compatible(payload.get("architecture"))
         or payload.get("provider") != "wps"
         or payload.get("adapter") != adapter
         or payload.get("host_sha256") != _sha256(host_binary)

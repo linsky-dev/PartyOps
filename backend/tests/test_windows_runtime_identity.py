@@ -59,6 +59,45 @@ def test_installed_profile_survives_new_os_and_emulation(
     assert platform_info.update_platform_key({"platform_family": "windows", **result}) == package
 
 
+def test_arm64_win10_qa_profile_is_verified_without_update_channel(monkeypatch, tmp_path):
+    executable, _ = make_bundle(
+        tmp_path, machine=0xAA64, package="windows",
+        profile="arm64-win10-qa", architecture="arm64",
+    )
+    monkeypatch.setattr(identity, "query_machine_types", lambda _path: ("arm64", "arm64"))
+    result = identity.installed_identity(executable, "10.0.19045")
+    assert result["package_identity_status"] == "verified"
+    assert result["runtime_profile"] == "arm64-win10-qa"
+    assert result["execution_kind"] == "native"
+    assert result["os_architecture"] == "arm64"
+    assert result["capabilities"] == list(identity.CORE_CAPABILITIES)
+    assert platform_info.update_platform_key({"platform_family": "windows", **result}) == ""
+
+
+def test_arm64_win10_qa_profile_rejects_pre_22h2_build(monkeypatch, tmp_path):
+    executable, _ = make_bundle(
+        tmp_path, machine=0xAA64, package="windows",
+        profile="arm64-win10-qa", architecture="arm64",
+    )
+    monkeypatch.setattr(identity, "query_machine_types", lambda _path: ("arm64", "arm64"))
+    result = identity.installed_identity(executable, "10.0.19044")
+    assert result["package_identity_status"] == "unsupported"
+    assert result["package_identity_reason"] == "WINDOWS_PACKAGE_OS_VERSION_UNSUPPORTED"
+    assert result["capabilities"] == []
+    assert platform_info.update_platform_key({"platform_family": "windows", **result}) == ""
+
+
+def test_existing_arm64_qa_profile_remains_windows11_only(monkeypatch, tmp_path):
+    executable, _ = make_bundle(
+        tmp_path, machine=0xAA64, package="windows",
+        profile="arm64-qa", architecture="arm64",
+    )
+    monkeypatch.setattr(identity, "query_machine_types", lambda _path: ("arm64", "arm64"))
+    result = identity.installed_identity(executable, "10.0.19045")
+    assert result["package_identity_status"] == "unsupported"
+    assert result["package_identity_reason"] == "WINDOWS_PACKAGE_OS_VERSION_UNSUPPORTED"
+
+
 @pytest.mark.parametrize("machine,process,native,version,package,profile,architecture,reason", [
     (0xAA64, "arm64", "arm64", "10.0.26100", "windows", "full", "arm64", "WINDOWS_PACKAGE_CHANNEL_UNSUPPORTED"),
     (0x8664, "amd64", "arm64", "10.0.19045", "windows", "full", "amd64", "WINDOWS_PROCESS_OS_COMBINATION_UNSUPPORTED"),
