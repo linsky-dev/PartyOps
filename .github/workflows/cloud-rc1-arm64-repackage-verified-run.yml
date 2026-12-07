@@ -131,7 +131,7 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: RC1-ARM64-full-PDF-regression-NOT-RELEASE-${{ steps.source.outputs.source_sha }}
-          path: artifacts/arm64-full-regression
+          path: artifacts
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
           run-id: ${{ steps.source.outputs.source_run_id }}
@@ -148,19 +148,22 @@ jobs:
             }
           }
           $x64=Get-ChildItem 'artifacts/x64-prepackage-evidence' -Recurse -Filter provenance.json | Select-Object -First 1
+          $x64Coverage=Get-ChildItem 'artifacts/x64-prepackage-evidence' -Recurse -Filter coverage.json | Select-Object -First 1
+          $arm=Get-ChildItem 'artifacts/arm64-full-regression' -Recurse -Filter receipt.json | Select-Object -First 1
+          $armCoverage=Get-ChildItem 'artifacts/arm64-full-regression' -Recurse -Filter coverage.json | Select-Object -First 1
           $xp=Get-Content $x64.FullName -Raw | ConvertFrom-Json
           if($xp.source_commit -ne $env:SOURCE_SHA -or $xp.release_ready -or -not $xp.production_files_unchanged) {
             throw 'ARM64_REPACKAGE_X64_PROVENANCE_INVALID'
           }
-          $arm=Get-Content 'artifacts/arm64-full-regression/receipt.json' -Raw | ConvertFrom-Json
-          if($arm.source_commit -ne $env:SOURCE_SHA -or
-             $arm.status -ne 'NATIVE_ARM64_FULL_PDF_BACKEND_REGRESSION_ONLY' -or
-             -not $arm.full_layout_engine -or $arm.installer_created -or $arm.release_ready) {
+          $armReceipt=Get-Content $arm.FullName -Raw | ConvertFrom-Json
+          if($armReceipt.source_commit -ne $env:SOURCE_SHA -or
+             $armReceipt.status -ne 'NATIVE_ARM64_FULL_PDF_BACKEND_REGRESSION_ONLY' -or
+             -not $armReceipt.full_layout_engine -or $armReceipt.installer_created -or $armReceipt.release_ready) {
             throw 'ARM64_REPACKAGE_NATIVE_REGRESSION_RECEIPT_INVALID'
           }
-          python scripts/verify-coverage.py artifacts/x64-prepackage-evidence/coverage.json --line 95 --branch 92
+          python scripts/verify-coverage.py $x64Coverage.FullName --line 95 --branch 92
           if($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python scripts/verify-coverage.py artifacts/arm64-full-regression/coverage.json --line 95 --branch 92
+          python scripts/verify-coverage.py $armCoverage.FullName --line 95 --branch 92
           if($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Verify retained component folders and exact packaging source
