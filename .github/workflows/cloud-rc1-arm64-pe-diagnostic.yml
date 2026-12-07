@@ -213,6 +213,77 @@ jobs:
           python scripts/rc1_arm64_crt_import_audit.py artifacts/arm64-package/candidate artifacts/arm64-package/crt-import-audit.json
           if($LASTEXITCODE -ne 0) { throw 'ARM64_CRT_IMPORT_AUDIT_FAILED' }
 
+      - name: Audit Office ARM64 imports and verify Microsoft ARM64 VC runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(Resolve-Path 'artifacts/arm64-package').Path
+          $vc=Join-Path $out 'vc_redist.arm64.exe'
+          Invoke-WebRequest -Uri 'https://aka.ms/vc14/vc_redist.arm64.exe' -OutFile $vc
+          $sig=Get-AuthenticodeSignature -LiteralPath $vc
+          if($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(?i)O=Microsoft Corporation') {
+            throw 'MICROSOFT_ARM64_VC_REDIST_SIGNATURE_INVALID'
+          }
+          $reg=Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\ARM64' -ErrorAction SilentlyContinue
+          $evidence=[ordered]@{
+            source='https://aka.ms/vc14/vc_redist.arm64.exe'
+            sha256=(Get-FileHash -Algorithm SHA256 -LiteralPath $vc).Hash.ToLowerInvariant()
+            file_version=(Get-Item -LiteralPath $vc).VersionInfo.FileVersion
+            product_version=(Get-Item -LiteralPath $vc).VersionInfo.ProductVersion
+            signature_status=$sig.Status.ToString()
+            signer=$sig.SignerCertificate.Subject
+            installed_arm64_runtime_version=if($reg){$reg.Version}else{$null}
+            installed_arm64_runtime=$null -ne $reg -and $reg.Installed -eq 1
+          }
+          $evidence | ConvertTo-Json -Depth 6 | Set-Content -Encoding utf8 (Join-Path $out 'vc-redist-evidence.json')
+          $code=@'
+          import json, pefile, sys, hashlib
+          from pathlib import Path
+          office=Path(sys.argv[1])
+          relevant=("vcruntime140","msvcp140","concrt140","vccorlib140")
+          arm64=[]; errors=[]
+          for path in sorted(office.rglob("*")):
+              if not path.is_file(): continue
+              try:
+                  pe=pefile.PE(str(path),fast_load=True)
+                  machine=pe.FILE_HEADER.Machine
+                  if machine != 0xAA64: continue
+                  pe.parse_data_directories(directories=[
+                      pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_IMPORT"],
+                      pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT"],
+                  ])
+                  imports=[]
+                  for entry in getattr(pe,"DIRECTORY_ENTRY_IMPORT",[]) or []:
+                      imports.append(entry.dll.decode("ascii","replace").lower())
+                  for entry in getattr(pe,"DIRECTORY_ENTRY_DELAY_IMPORT",[]) or []:
+                      imports.append(entry.dll.decode("ascii","replace").lower())
+                  runtime=[name for name in imports if any(key in name for key in relevant)]
+                  if runtime:
+                      arm64.append({"path":path.relative_to(office).as_posix(),"runtime_imports":sorted(set(runtime))})
+              except Exception as exc:
+                  errors.append({"path":path.relative_to(office).as_posix(),"error":str(exc)})
+          roots=[
+              office/"System", office/"System64",
+              office/"program/python-core-3.13.18/lib/pip/_vendor/distlib",
+              office/"program/python-core-3.13.18/lib/setuptools",
+          ]
+          sidecars=[]
+          for root in roots:
+              if not root.exists(): continue
+              for path in sorted(root.rglob("*")):
+                  if path.is_file():
+                      sidecars.append({"path":path.relative_to(office).as_posix(),"size":path.stat().st_size,
+                          "sha256":hashlib.sha256(path.read_bytes()).hexdigest()})
+          report={"scope":"OFFICE_ARM64_IMPORT_AND_MULTARCH_SIDECAR_AUDIT_ONLY",
+                  "arm64_pe_with_vc_runtime_imports":arm64,"parse_errors":errors,
+                  "sidecar_files":sidecars}
+          Path(sys.argv[2]).write_text(json.dumps(report,indent=2),encoding="utf-8")
+          print(f"OFFICE_ARM64_PES_WITH_VC_IMPORTS={len(arm64)} PE_PARSE_ERRORS={len(errors)} SIDECAR_FILES={len(sidecars)}")
+          for row in arm64: print("OFFICE_VC_IMPORT",row["path"],",".join(row["runtime_imports"]))
+          '@
+          python -c $code (Join-Path $out 'candidate/office-runtime') (Join-Path $out 'office-runtime-dependency-audit.json')
+          if($LASTEXITCODE -ne 0) { throw 'OFFICE_ARM64_IMPORT_AUDIT_FAILED' }
+
       - name: Enumerate every PE architecture without applying an allowlist
         shell: pwsh
         run: |
@@ -253,5 +324,6 @@ jobs:
             artifacts/arm64-package/*.json
             artifacts/arm64-package/*.txt
             artifacts/arm64-package/*.log
+            artifacts/arm64-package/vc_redist.arm64.exe
           if-no-files-found: warn
           retention-days: 14
