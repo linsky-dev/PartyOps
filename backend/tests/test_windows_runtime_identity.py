@@ -468,7 +468,7 @@ def _write_test_pe(path: Path, machine: int) -> None:
     header = bytearray(134)
     header[:2] = b"MZ"
     header[60:64] = (128).to_bytes(4, "little")
-    header[128:132] = b"PE\\0\\0"
+    header[128:132] = b"PE\0\0"
     header[132:134] = machine.to_bytes(2, "little")
     path.write_bytes(header)
 
@@ -521,7 +521,7 @@ def test_arm64_bundle_pe_audit_rejects_malformed_mz_payload(tmp_path: Path) -> N
     _write_minimum_arm64_bundle(bundle)
     malformed = bundle / "_internal" / "malformed.dll"
     malformed.parent.mkdir(parents=True)
-    malformed.write_bytes(b"MZ" + b"\\0" * 62)
+    malformed.write_bytes(b"MZ" + bytes(62))
 
     with pytest.raises(RuntimeError, match="invalid PE offset"):
         _load_arm64_assembler_for_test().audit_bundle_pe_architectures(bundle)
