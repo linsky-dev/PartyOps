@@ -238,6 +238,67 @@ try {
     $report['launcher_preflight_elapsed_seconds'] = [Math]::Round($launcherTimer.Elapsed.TotalSeconds, 2)
     $launcherProcess.Dispose()
   }
+  # Verify the installed ARM64 Office runtime can load its VC++ imports and
+  # perform a real DOCX-to-PDF conversion after Inno PrepareToInstall installed
+  # the embedded redistributable. This catches builder-only runtime masking.
+  $vcRuntime = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64' -ErrorAction Stop
+  $vcRuntimeDll = Join-Path $env:SystemRoot 'System32/msvcp140_2.dll'
+  if ($vcRuntime.Installed -ne 1 -or -not $vcRuntime.Version -or
+      -not (Test-Path -LiteralPath $vcRuntimeDll -PathType Leaf)) {
+    throw '[RC1_QA_INSTALLED_ARM64_VC_RUNTIME_MISSING]'
+  }
+  $report['arm64_vc_runtime_version'] = $vcRuntime.Version
+  $office = Join-Path $program 'office-runtime/program/soffice.com'
+  $officeEntry = @($manifest.files | Where-Object { $_.path -eq 'office-runtime/program/soffice.com' })
+  if ($officeEntry.Count -ne 1 -or -not (Test-Path -LiteralPath $office -PathType Leaf) -or
+      (Get-FileHash -Algorithm SHA256 -LiteralPath $office).Hash.ToLowerInvariant() -ne $officeEntry[0].sha256.ToLowerInvariant()) {
+    throw '[RC1_QA_INSTALLED_ARM64_OFFICE_HASH_MISMATCH]'
+  }
+  $fixture = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\backend\tests\fixtures\document-formatter-source\input-manual-break.docx'))
+  if (-not (Test-Path -LiteralPath $fixture -PathType Leaf)) {
+    throw '[RC1_QA_OFFICE_GOLDEN_FIXTURE_MISSING]'
+  }
+  $officeOutput = Join-Path $logs 'office-converted'
+  $officeProfile = Join-Path $logs 'office-profile'
+  New-Item -ItemType Directory -Force -Path $officeOutput,$officeProfile | Out-Null
+  $officeProfileUri = ([Uri]::new($officeProfile)).AbsoluteUri
+  $officeLog = Join-Path $logs 'installed-office-conversion.stdout.log'
+  $officeErrorLog = Join-Path $logs 'installed-office-conversion.stderr.log'
+  $officeArgs = @(
+    "-env:UserInstallation=$officeProfileUri",
+    '--headless','--invisible','--safe-mode','--nologo','--nodefault',
+    '--norestore','--nolockcheck','--nofirststartwizard',
+    '--convert-to','pdf','--outdir',('"' + $officeOutput + '"'),('"' + $fixture + '"')
+  )
+  $officeProcess = Start-Process -FilePath $office -ArgumentList $officeArgs -RedirectStandardOutput $officeLog -RedirectStandardError $officeErrorLog -PassThru
+  try {
+    if (-not $officeProcess.WaitForExit(180000)) {
+      try { $officeProcess.Kill() } catch {}
+      throw '[RC1_QA_INSTALLED_ARM64_OFFICE_CONVERSION_TIMEOUT]'
+    }
+    $officeExit = $officeProcess.ExitCode
+  } finally {
+    $officeProcess.Dispose()
+  }
+  $officePdf = Join-Path $officeOutput 'input-manual-break.pdf'
+  if ($officeExit -ne 0 -or -not (Test-Path -LiteralPath $officePdf -PathType Leaf) -or
+      (Get-Item -LiteralPath $officePdf).Length -lt 1000) {
+    throw "[RC1_QA_INSTALLED_ARM64_OFFICE_CONVERSION_FAILED] Exit $officeExit"
+  }
+  $pdfStream = [IO.File]::OpenRead($officePdf)
+  try {
+    $pdfHeader = New-Object byte[] 5
+    if ($pdfStream.Read($pdfHeader,0,5) -ne 5 -or
+        [Text.Encoding]::ASCII.GetString($pdfHeader) -ne '%PDF-') {
+      throw '[RC1_QA_INSTALLED_ARM64_OFFICE_PDF_SIGNATURE_INVALID]'
+    }
+  } finally {
+    $pdfStream.Dispose()
+  }
+  $report['installed_office_conversion_passed'] = $true
+  $report['installed_office_pdf_sha256'] = (Get-FileHash -Algorithm SHA256 -LiteralPath $officePdf).Hash.ToLowerInvariant()
+  $report['installed_office_pdf_size_bytes'] = (Get-Item -LiteralPath $officePdf).Length
+
   $uninstaller = Join-Path $program 'unins000.exe'
   if (-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)) {
     throw '[RC1_QA_UNINSTALLER_MISSING]'
