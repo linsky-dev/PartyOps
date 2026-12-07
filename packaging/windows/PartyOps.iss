@@ -3,6 +3,9 @@
 #define MyAppPublisher "PartyOps Local"
 #define BuildRoot GetEnv("PARTYOPS_WINDOWS_BUILD_ROOT")
 #define OutputRoot GetEnv("PARTYOPS_WINDOWS_OUTPUT_ROOT")
+#ifdef PartyOpsArm64Win10QA
+  #define PrerequisiteRoot GetEnv("PARTYOPS_WINDOWS_PREREQUISITES_ROOT")
+#endif
 #ifndef PartyOpsOutputBase
   #define PartyOpsOutputBase "PartyOps_1.4.6-rc.1_windows_amd64"
 #endif
@@ -100,6 +103,9 @@ Name: "{commonappdata}\PartyOps-System"; Permissions: admins-full system-full
 ; Temporary preflight inputs must precede bulk payload in solid archives.
 ; Separate streams avoid decompressing hundreds of MB on random access.
 Source: "{#SourcePath}\validate-install-path.ps1"; Flags: dontcopy solidbreak
+#ifdef PartyOpsArm64Win10QA
+Source: "{#PrerequisiteRoot}\vc_redist.arm64.exe"; Flags: dontcopy solidbreak
+#endif
 #ifndef PartyOpsArm64QA
 #ifndef PartyOpsArm64Win10QA
 Source: "{#BuildRoot}\prerequisites\ndp48-x86-x64-allos-enu.exe"; Flags: dontcopy solidbreak
@@ -368,6 +374,59 @@ begin
     ErrorMessage := '[WINDOWS_ARM64_BUILD_19045_REQUIRED] 此安装包要求 Windows 10 22H2 ARM64（内部版本 19045）或更新版本。';
     exit;
   end;
+  Result := True;
+end;
+#endif
+
+#ifdef PartyOpsArm64Win10QA
+function EnsureWindowsArm64VCRuntime(var NeedsRestart: Boolean; var ErrorMessage: String): Boolean;
+var
+  ResultCode: Integer;
+  Installed: Cardinal;
+  RuntimeVersion: String;
+begin
+  Result := False;
+  ExtractTemporaryFile('vc_redist.arm64.exe');
+  if not Exec(
+    ExpandConstant('{tmp}\vc_redist.arm64.exe'),
+    '/install /quiet /norestart',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ResultCode
+  ) then
+  begin
+    ErrorMessage := '[ARM64_VC_REDIST_START_FAILED] 无法启动微软 ARM64 Visual C++ 运行库安装程序。';
+    exit;
+  end;
+  if ResultCode = 3010 then
+    NeedsRestart := True
+  else if (ResultCode <> 0) and (ResultCode <> 1638) then
+  begin
+    ErrorMessage := '[ARM64_VC_REDIST_INSTALL_FAILED] 微软 ARM64 Visual C++ 运行库安装失败，退出码：' + IntToStr(ResultCode);
+    exit;
+  end;
+  if not RegQueryDWordValue(
+    HKLM64,
+    'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64',
+    'Installed',
+    Installed
+  ) or (Installed <> 1) then
+  begin
+    ErrorMessage := '[ARM64_VC_REDIST_NOT_REGISTERED] 微软 ARM64 Visual C++ 运行库安装后未能通过系统注册表核验。';
+    exit;
+  end;
+  if not RegQueryStringValue(
+    HKLM64,
+    'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64',
+    'Version',
+    RuntimeVersion
+  ) or (RuntimeVersion = '') then
+  begin
+    ErrorMessage := '[ARM64_VC_REDIST_VERSION_UNPROVEN] 无法确认微软 ARM64 Visual C++ 运行库版本。';
+    exit;
+  end;
+  Log('[ARM64_VC_REDIST_READY] ' + RuntimeVersion + ' exit=' + IntToStr(ResultCode));
   Result := True;
 end;
 #endif
@@ -1767,6 +1826,13 @@ begin
   Result := EnsureDotNet48(NeedsRestart);
   if Result <> '' then
     exit;
+#ifdef PartyOpsArm64Win10QA
+  if not EnsureWindowsArm64VCRuntime(NeedsRestart, RegistryError) then
+  begin
+    Result := RegistryError;
+    exit;
+  end;
+#endif
 #ifdef PartyOpsLegacy
   if not ValidateWindows7Prerequisites(RegistryError) then
   begin
