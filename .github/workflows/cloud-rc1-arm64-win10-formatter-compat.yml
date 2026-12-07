@@ -619,6 +619,13 @@ jobs:
               "files": rows,
           }
           Path(sys.argv[2]).write_text(json.dumps(report, indent=2), encoding="utf-8")
+          integration_path = Path(sys.argv[2]).parent / "integration-receipt.json"
+          integration = json.loads(integration_path.read_text(encoding="utf-8"))
+          if integration.get("source_commit") != sys.argv[3]:
+              raise SystemExit("INTEGRATION_RECEIPT_SOURCE_MISMATCH")
+          integration["pe_architecture_audit"] = report["status"]
+          integration["pe_files_audited"] = len(rows)
+          integration_path.write_text(json.dumps(integration, indent=2), encoding="utf-8")
           print(f"STRICT_PE_ARCHITECTURE_AUDIT=PASS files={len(rows)}")
           '@
           python -c $code $bundle $audit $env:SOURCE_SHA
