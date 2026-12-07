@@ -14,6 +14,7 @@ on:
       - 'backend/tests/test_official_format_source_host.py'
       - 'scripts/rc1_arm64_assemble_installer.py'
       - 'docs/1.4.6-rc1/WINDOWS10_ARM64_COMPATIBILITY.md'
+      - 'qa/vm-lab/arm64-repackage-run.json'
   workflow_dispatch:
 
 permissions:
