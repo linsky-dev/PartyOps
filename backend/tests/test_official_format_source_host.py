@@ -69,6 +69,17 @@ def test_linux_host_discovers_wps_libraries_without_user_environment(
         (
             "win32",
             "nt",
+            "ARM64",
+            2**63 - 1,
+            (
+                "PartyOps.DocumentFormatter.Host-x64.exe",
+                "PartyOps.DocumentFormatter.Host.exe",
+                "PartyOps.DocumentFormatter.Host-x86.exe",
+            ),
+        ),
+        (
+            "win32",
+            "nt",
             "AMD64",
             2**63 - 1,
             (
