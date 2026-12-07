@@ -239,7 +239,28 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'FULL_PDF_DOWNLOAD_FAILED' }
           $wheel = @(Get-ChildItem $wheelDir -Recurse -Filter 'pymupdf-2.1-*-win_arm64.whl')
           if ($wheel.Count -ne 1 -or (Get-FileHash $wheel[0].FullName).Hash.ToLowerInvariant() -ne $env:FULL_WHEEL_SHA) { throw 'FULL_PDF_HASH_INVALID' }
-          foreach ($name in @('office', 'sqlite', 'ocr', 'ai', 'full-pdf-wheel')) {
+          $prerequisiteDir = Join-Path $root 'prerequisites'
+          New-Item -ItemType Directory -Force $prerequisiteDir | Out-Null
+          $vcRedist = Join-Path $prerequisiteDir 'vc_redist.arm64.exe'
+          Invoke-WebRequest -Uri 'https://aka.ms/vc14/vc_redist.arm64.exe' -OutFile $vcRedist
+          $vcHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $vcRedist).Hash.ToLowerInvariant()
+          $vcSignature = Get-AuthenticodeSignature -LiteralPath $vcRedist
+          $vcVersion = (Get-Item -LiteralPath $vcRedist).VersionInfo.FileVersion
+          if ($vcHash -ne '3c81bcf5b06156858362400d7066f65ece38e8accb5e687fc65bef5735f31ffc' -or
+              $vcSignature.Status -ne 'Valid' -or
+              $vcSignature.SignerCertificate.Subject -notmatch '(?i)(^|,\s*)O=Microsoft Corporation(,|$)' -or
+              $vcVersion -ne '14.52.37029.0') {
+            throw 'MICROSOFT_ARM64_VC_REDIST_PROVENANCE_INVALID'
+          }
+          @{
+            source='https://aka.ms/vc14/vc_redist.arm64.exe'
+            sha256=$vcHash
+            file_version=$vcVersion
+            product_version=(Get-Item -LiteralPath $vcRedist).VersionInfo.ProductVersion
+            signature_status=$vcSignature.Status.ToString()
+            signer=$vcSignature.SignerCertificate.Subject
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $prerequisiteDir 'vc-redist-evidence.json')
+          foreach ($name in @('office', 'sqlite', 'ocr', 'ai', 'full-pdf-wheel', 'prerequisites')) {
             if (-not (Test-Path -LiteralPath (Join-Path $root $name) -PathType Container)) { throw "RETAIN_INPUT_FOLDER_MISSING $name" }
           }
 
@@ -536,10 +557,18 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $root = Join-Path $env:RUNNER_TEMP 'arm64-package-inputs'
-          foreach ($name in @('office', 'sqlite', 'ocr', 'ai')) {
+          foreach ($name in @('office', 'sqlite', 'ocr', 'ai', 'prerequisites')) {
             if (-not (Test-Path -LiteralPath (Join-Path $root $name) -PathType Container)) { throw "[RETAINED_COMPONENT_MISSING] $name" }
           }
           if ((git -C packaging-source rev-parse HEAD).Trim() -ne $env:SOURCE_SHA) { throw 'PACKAGING_SOURCE_MISMATCH' }
+          $vc=Join-Path $root 'prerequisites/vc_redist.arm64.exe'
+          $vcEvidence=Get-Content -LiteralPath (Join-Path $root 'prerequisites/vc-redist-evidence.json') -Raw | ConvertFrom-Json
+          $vcSignature=Get-AuthenticodeSignature -LiteralPath $vc
+          if ((Get-FileHash -Algorithm SHA256 -LiteralPath $vc).Hash.ToLowerInvariant() -ne '3c81bcf5b06156858362400d7066f65ece38e8accb5e687fc65bef5735f31ffc' -or
+              $vcEvidence.signature_status -ne 'Valid' -or $vcSignature.Status -ne 'Valid' -or
+              $vcEvidence.sha256 -ne '3c81bcf5b06156858362400d7066f65ece38e8accb5e687fc65bef5735f31ffc') {
+            throw 'RETAINED_VC_REDIST_PROVENANCE_INVALID'
+          }
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: RC1-Windows10-ARM64-x86-formatter-host-${{ env.SOURCE_SHA }}
@@ -548,6 +577,20 @@ jobs:
         with:
           name: RC1-Windows11-ARM64-x86-formatter-emulation-proxy-${{ env.SOURCE_SHA }}
           path: ${{ runner.temp }}/arm64-package-inputs/formatter-proxy
+      - name: Exercise Microsoft ARM64 VC runtime bootstrapper under native ARM64 x86 emulation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $vc=Join-Path $env:RUNNER_TEMP 'arm64-package-inputs/prerequisites/vc_redist.arm64.exe'
+          $process=Start-Process -FilePath $vc -ArgumentList '/install /quiet /norestart' -Wait -PassThru
+          if ($process.ExitCode -notin @(0,1638)) { throw "ARM64_VC_REDIST_BOOTSTRAPPER_FAILED $($process.ExitCode)" }
+          $runtime=Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\arm64' -ErrorAction Stop
+          if ($runtime.Installed -ne 1 -or -not $runtime.Version -or
+              -not (Test-Path (Join-Path $env:SystemRoot 'System32/msvcp140_2.dll'))) {
+            throw 'ARM64_VC_REDIST_NATIVE_RUNTIME_NOT_READY'
+          }
+          @{status='WINDOWS11_ARM64_X86_BOOTSTRAPPER_PROXY_PASS';version=$runtime.Version;installer_exit=$process.ExitCode;windows10_arm64_tested=$false;release_ready=$false} |
+            ConvertTo-Json | Set-Content 'artifacts/arm64-vc-redist-proxy.json'
       - name: Create source-bound x86 formatter integration receipt
         shell: pwsh
         run: |
@@ -589,7 +632,7 @@ jobs:
         shell: pwsh
         run: |
           $root=Join-Path $env:RUNNER_TEMP 'arm64-package-inputs'
-          python scripts/rc1_arm64_assemble_installer.py "$root/app" "$root/office" artifacts/arm64-package "$root/sqlite" "$root/ocr" "$root/ai" "$root/formatter" packaging-source --win10-x86-formatter
+          python scripts/rc1_arm64_assemble_installer.py "$root/app" "$root/office" artifacts/arm64-package "$root/sqlite" "$root/ocr" "$root/ai" "$root/formatter" packaging-source "$root/prerequisites/vc_redist.arm64.exe" --win10-x86-formatter
           if ($LASTEXITCODE -ne 0) { throw 'ARM64_ASSEMBLY_FAILED' }
       - name: Audit native PE import graph and isolate only proven unused x64 CRT
         shell: pwsh
@@ -689,6 +732,7 @@ jobs:
           }
           if (-not $inno) { throw 'INNO_MISSING' }
           $env:PARTYOPS_WINDOWS_BUILD_ROOT=(Resolve-Path 'artifacts/arm64-package/candidate').Path
+          $env:PARTYOPS_WINDOWS_PREREQUISITES_ROOT=(Resolve-Path 'artifacts/arm64-package/installer-prerequisites').Path
           New-Item -ItemType Directory -Force artifacts/arm64-installer | Out-Null
           $env:PARTYOPS_WINDOWS_OUTPUT_ROOT=(Resolve-Path 'artifacts/arm64-installer').Path
           $base='PartyOps_1.4.6-rc.1_windows10_arm64_BUILD_ONLY_UNVERIFIED'
