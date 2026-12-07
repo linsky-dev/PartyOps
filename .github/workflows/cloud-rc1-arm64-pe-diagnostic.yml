@@ -183,6 +183,18 @@ jobs:
           if($record.platform -ne 'windows' -or $record.architecture -ne 'x86' -or
              $record.adapter -ne 'dotnet-framework-com-source' -or $record.host_sha256 -ne $hash -or
              $proxy.formatter_host_sha256 -ne $hash) { throw 'FORMATTER_SOURCE_RECEIPT_INVALID' }
+          $formatterReceipt=[ordered]@{
+            source_commit=$env:SOURCE_SHA
+            status='WINDOWS_ARM64_WIN10_X86_FORMATTER_HOST_EMULATION_PASS_ONLY'
+            host_sha256=$hash
+            x86_build_selftest_passed=$true
+            x86_emulation_probe=$true
+            native_clr_probe=$false
+            windows10_arm64_tested=$false
+            real_wps_tested=$false
+            release_ready=$false
+          }
+          [IO.File]::WriteAllText((Join-Path $fr 'receipt.json'),($formatterReceipt | ConvertTo-Json -Depth 6),(New-Object Text.UTF8Encoding($false)))
 
       - name: Assemble exact-source candidate and exercise native document conversion
         shell: pwsh
