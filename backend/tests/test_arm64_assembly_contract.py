@@ -46,3 +46,101 @@ def test_standard_arm64_receipt_does_not_claim_win10_formatter_emulation() -> No
         "release_ready": False,
         "update_channel_enabled": False,
     }
+
+
+import hashlib
+import struct
+
+import pytest
+
+
+prune_office_installer_artifacts = ASSEMBLER["prune_office_installer_artifacts"]
+
+
+def _write_contract_pe(path: Path, machine: int) -> str:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    data = bytearray(256)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 60, 128)
+    data[128:134] = b"PE\0\0" + machine.to_bytes(2, "little")
+    path.write_bytes(data)
+    return hashlib.sha256(data).hexdigest()
+
+
+def test_office_pruning_removes_only_hash_verified_non_native_payloads(tmp_path: Path) -> None:
+    office = tmp_path / "office"
+    sidecar = office / "System" / "msvcp140.dll"
+    x86_launcher = office / "program/python-core-3.13.18/lib/pip/_vendor/distlib/t32.exe"
+    arm64_launcher = office / "program/python-core-3.13.18/lib/pip/_vendor/distlib/t64-arm.exe"
+    sidecar_hash = _write_contract_pe(sidecar, 0x014C)
+    x86_hash = _write_contract_pe(x86_launcher, 0x014C)
+    arm64_hash = _write_contract_pe(arm64_launcher, 0xAA64)
+
+    receipt = prune_office_installer_artifacts(
+        office,
+        sidecar_manifest={"System": {"msvcp140.dll": (0x014C, sidecar_hash)}},
+        non_arm64_launchers={
+            "program/python-core-3.13.18/lib/pip/_vendor/distlib/t32.exe": (0x014C, x86_hash)
+        },
+        arm64_launchers={
+            "program/python-core-3.13.18/lib/pip/_vendor/distlib/t64-arm.exe": arm64_hash
+        },
+    )
+
+    assert receipt["status"] == "PASS_HASH_VERIFIED_OFFICE_INSTALLER_ARTIFACT_PRUNE"
+    assert receipt["removed_count"] == 2
+    assert receipt["preserved_arm64_launcher_count"] == 1
+    assert not (office / "System").exists()
+    assert not x86_launcher.exists()
+    assert arm64_launcher.is_file()
+
+
+def test_office_pruning_fails_closed_on_unexpected_installer_sidecar(tmp_path: Path) -> None:
+    office = tmp_path / "office"
+    sidecar = office / "System" / "msvcp140.dll"
+    sidecar_hash = _write_contract_pe(sidecar, 0x014C)
+    unexpected = office / "System" / "unexpected.dll"
+    unexpected.write_bytes(b"not part of the pinned sidecar set")
+
+    with pytest.raises(RuntimeError, match="unexpected Office installer sidecar contents"):
+        prune_office_installer_artifacts(
+            office,
+            sidecar_manifest={"System": {"msvcp140.dll": (0x014C, sidecar_hash)}},
+            non_arm64_launchers={},
+            arm64_launchers={},
+        )
+
+    assert sidecar.is_file()
+    assert unexpected.is_file()
+
+
+def test_office_pruning_fails_closed_on_launcher_hash_mismatch(tmp_path: Path) -> None:
+    office = tmp_path / "office"
+    launcher = office / "program/python-core-3.13.18/lib/pip/_vendor/distlib/t32.exe"
+    _write_contract_pe(launcher, 0x014C)
+
+    with pytest.raises(RuntimeError, match="SHA256 mismatch"):
+        prune_office_installer_artifacts(
+            office,
+            sidecar_manifest={},
+            non_arm64_launchers={
+                "program/python-core-3.13.18/lib/pip/_vendor/distlib/t32.exe": (0x014C, "0" * 64)
+            },
+            arm64_launchers={},
+        )
+
+    assert launcher.is_file()
+
+
+def test_win10_arm64_installer_installs_and_verifies_native_vc_runtime() -> None:
+    installer = (REPOSITORY_ROOT / "packaging/windows/PartyOps.iss").read_text(encoding="utf-8")
+    workflow = (REPOSITORY_ROOT / ".github/workflows/cloud-rc1-arm64-win10-formatter-compat.yml").read_text(encoding="utf-8")
+
+    assert 'Source: "{#PrerequisiteRoot}\\\\vc_redist.arm64.exe"; Flags: dontcopy solidbreak' in installer
+    assert "ExtractTemporaryFile('vc_redist.arm64.exe')" in installer
+    assert "EnsureWindowsArm64VCRuntime(NeedsRestart, RegistryError)" in installer
+    assert "HKLM64" in installer
+    assert "msvcp140_2.dll" in installer
+    assert "3c81bcf5b06156858362400d7066f65ece38e8accb5e687fc65bef5735f31ffc" in workflow
+    assert "Get-AuthenticodeSignature" in workflow
+    assert "WINDOWS11_ARM64_X86_BOOTSTRAPPER_PROXY_PASS" in workflow
