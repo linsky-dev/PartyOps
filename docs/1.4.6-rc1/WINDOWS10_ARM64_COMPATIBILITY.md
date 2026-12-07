@@ -60,6 +60,13 @@ The candidate receipt deliberately remains `release_ready=false`, `windows10_arm
 A lightweight contract-test workflow now runs the Windows ARM64 package identity and Inno Setup profile tests without rebuilding the 443 MB installer when only the test file or this document changes. Latest run [47802215739](https://github.com/linsky-dev/PartyOps/actions/runs/47802215739) passed on 2026-12-07. The added negative cases explicitly reject ARM64X and malformed PE signatures as well as x64 and misplaced x86 images.
 
 
+## Latest exact-source rebuild · run 47799563669
+
+- Windows x64 full backend regression: **2,685 passed, 41 skipped**.
+- Coverage: **96.24% line / 92.11% branch**, above the 95% / 92% gates.
+- The candidate lock was built in a disposable project; production files and the production lock remained unchanged; `release_ready=false`.
+- Native Windows ARM64 full-PDF integration is still in progress. The currently running stage builds the pinned ARM64 crypto runtime and installs the candidate dependency closure. The installer/PE-audit/install-smoke stages have not yet run for this rebuild.
+
 ## Hosted validation boundary
 
 GitHub's [published hosted-runner matrix](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) currently lists Windows ARM64 only as Windows 11 ARM64 (`windows-11-arm` / `windows-11-vs2026-arm`); it does not list a Windows 10 ARM64 hosted image. Microsoft's [Azure Windows-on-Arm VM quickstart](https://learn.microsoft.com/en-us/windows/arm/create-arm-vm) and [Windows 11 Arm ISO guidance](https://learn.microsoft.com/en-us/windows/arm/iso) likewise describe Windows 11 Arm64 VMs. Therefore a hosted Windows 11 ARM64 pass remains a proxy for x86 emulation and installer behavior, not a substitute for a Windows 10 22H2 ARM64 guest. The final package remains build-only until a real Windows 10 ARM64 device or a verified Windows 10 ARM64 guest runs installation, upgrade, rollback, x86 WPS COM automation, and golden-document parity.
