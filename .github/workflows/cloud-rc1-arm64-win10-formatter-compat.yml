@@ -600,6 +600,28 @@ jobs:
             $sign=Get-AuthenticodeSignature -LiteralPath $p
             if ($sign.Status -ne 'Valid' -or $sign.SignerCertificate.Subject -notmatch '(?i)(^|,\s*)O=Microsoft Corporation(,|$)') { throw "ARM64_CRT_SIGNATURE_INVALID $name" }
           }
+      - name: Strict whole-bundle PE architecture audit after proven x64 CRT isolation
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $bundle=(Resolve-Path 'artifacts/arm64-package/candidate').Path
+          $audit=Join-Path (Resolve-Path 'artifacts/arm64-package').Path 'pe-architecture-audit.json'
+          $code=@'
+          import json, runpy, sys
+          from pathlib import Path
+          audit = runpy.run_path("scripts/rc1_arm64_assemble_installer.py")["audit_bundle_pe_architectures"]
+          rows = audit(Path(sys.argv[1]))
+          report = {
+              "source_commit": sys.argv[3],
+              "status": "PASS_ARM64_WITH_X86_FORMATTER_ONLY",
+              "files_audited": len(rows),
+              "files": rows,
+          }
+          Path(sys.argv[2]).write_text(json.dumps(report, indent=2), encoding="utf-8")
+          print(f"STRICT_PE_ARCHITECTURE_AUDIT=PASS files={len(rows)}")
+          '@
+          python -c $code $bundle $audit $env:SOURCE_SHA
+          if ($LASTEXITCODE -ne 0) { throw 'ARM64_WHOLE_BUNDLE_PE_AUDIT_FAILED' }
       - name: Check official Office signatures and mandatory app-local ARM64 runtime closure
         shell: pwsh
         run: |
