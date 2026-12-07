@@ -450,3 +450,78 @@ def test_win10_arm64_inno_profile_uses_x86_net48_and_build_19045_gate() -> None:
     assert "Version.Major <> 10" in os_gate
     assert "Version.Minor <> 0" in os_gate
     assert "Version.Build < 19045" in os_gate
+
+def _load_arm64_assembler_for_test():
+    import importlib.util
+
+    root = Path(__file__).resolve().parents[2]
+    source = root / "scripts" / "rc1_arm64_assemble_installer.py"
+    spec = importlib.util.spec_from_file_location("rc1_arm64_assemble_installer_test", source)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_test_pe(path: Path, machine: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = bytearray(134)
+    header[:2] = b"MZ"
+    header[60:64] = (128).to_bytes(4, "little")
+    header[128:132] = b"PE\\0\\0"
+    header[132:134] = machine.to_bytes(2, "little")
+    path.write_bytes(header)
+
+
+def _write_minimum_arm64_bundle(bundle: Path) -> None:
+    for index in range(9):
+        _write_test_pe(bundle / f"PartyOps{index}.exe", 0xAA64)
+    _write_test_pe(bundle / "formatter-host" / "PartyOps.DocumentFormatter.Host.exe", 0x014C)
+    _write_test_pe(bundle / "formatter-host" / "PartyOps.DocumentFormatter.AddIn.dll", 0x014C)
+    (bundle / "README.md").write_text("candidate fixture", encoding="utf-8")
+
+
+def test_arm64_bundle_pe_audit_accepts_native_payload_and_x86_formatter_only(tmp_path: Path) -> None:
+    bundle = tmp_path / "candidate"
+    bundle.mkdir()
+    _write_minimum_arm64_bundle(bundle)
+
+    rows = _load_arm64_assembler_for_test().audit_bundle_pe_architectures(bundle)
+
+    assert len(rows) == 11
+    assert sum(row["architecture"] == "arm64" for row in rows) == 9
+    assert sum(row["architecture"] == "x86" for row in rows) == 2
+    assert all(len(row["sha256"]) == 64 and row["size"] == 134 for row in rows)
+
+
+@pytest.mark.parametrize(
+    ("relative", "machine"),
+    [
+        ("_internal/unexpected-x64.dll", 0x8664),
+        ("_internal/unexpected-x86.dll", 0x014C),
+        ("formatter-host/unexpected-x64.dll", 0x8664),
+        ("_internal/unexpected-arm64ec.dll", 0xA641),
+    ],
+)
+def test_arm64_bundle_pe_audit_rejects_wrong_machine_anywhere(
+    tmp_path: Path, relative: str, machine: int
+) -> None:
+    bundle = tmp_path / "candidate"
+    bundle.mkdir()
+    _write_minimum_arm64_bundle(bundle)
+    _write_test_pe(bundle / relative, machine)
+
+    with pytest.raises(RuntimeError, match="unexpected PE architecture"):
+        _load_arm64_assembler_for_test().audit_bundle_pe_architectures(bundle)
+
+
+def test_arm64_bundle_pe_audit_rejects_malformed_mz_payload(tmp_path: Path) -> None:
+    bundle = tmp_path / "candidate"
+    bundle.mkdir()
+    _write_minimum_arm64_bundle(bundle)
+    malformed = bundle / "_internal" / "malformed.dll"
+    malformed.parent.mkdir(parents=True)
+    malformed.write_bytes(b"MZ" + b"\\0" * 62)
+
+    with pytest.raises(RuntimeError, match="invalid PE offset"):
+        _load_arm64_assembler_for_test().audit_bundle_pe_architectures(bundle)
