@@ -86,9 +86,22 @@ public static class PartyOpsWow64Probe {
 '@
 }
 
+$outputParent = Split-Path -Parent $OutputReceipt
+if ($outputParent) { New-Item -ItemType Directory -Path $outputParent -Force | Out-Null }
 $selfTestResult = Join-Path $root '.arm64-x86-selftest-result.json'
-if (Test-Path -LiteralPath $selfTestResult) { Remove-Item -LiteralPath $selfTestResult -Force }
-$process = Start-Process -FilePath $hostPath -ArgumentList @('--self-test', $selfTestResult) -WindowStyle Hidden -PassThru
+$selfTestStdout = Join-Path $outputParent 'formatter-selftest.stdout.log'
+$selfTestStderr = Join-Path $outputParent 'formatter-selftest.stderr.log'
+foreach ($path in @($selfTestResult, $selfTestStdout, $selfTestStderr)) {
+  if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+}
+$selfTestPassed = $false
+# Start-Process joins ArgumentList array elements into one command-line string.
+# Quote the result path explicitly: installed Program Files paths may contain spaces
+# and CJK characters; without quotes the host receives more than two arguments.
+$quotedResultPath = '"' + $selfTestResult + '"'
+$process = Start-Process -FilePath $hostPath -ArgumentList @('--self-test', $quotedResultPath) `
+  -RedirectStandardOutput $selfTestStdout -RedirectStandardError $selfTestStderr `
+  -WindowStyle Hidden -PassThru
 try {
   [UInt16]$processMachine = 0
   [UInt16]$nativeMachine = 0
@@ -102,7 +115,26 @@ try {
     throw '[ARM64_X86_FORMATTER_SELFTEST_TIMEOUT]'
   }
   if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $selfTestResult -PathType Leaf)) {
-    throw "[ARM64_X86_FORMATTER_SELFTEST_FAILED] Exit=$($process.ExitCode)"
+    $diagnostics = @()
+    if (Test-Path -LiteralPath $selfTestResult -PathType Leaf) {
+      try {
+        $failedResponse = Get-Content -LiteralPath $selfTestResult -Raw | ConvertFrom-Json
+        if ($failedResponse.fatal -eq $true) {
+          $diagnostics += "$($failedResponse.error_type): $($failedResponse.message)"
+        }
+      } catch {
+        $diagnostics += 'Self-test response JSON could not be parsed'
+      }
+    }
+    if (Test-Path -LiteralPath $selfTestStderr -PathType Leaf) {
+      $stderrText = (Get-Content -LiteralPath $selfTestStderr -Raw -ErrorAction SilentlyContinue).Trim()
+      if ($stderrText) { $diagnostics += "stderr: $stderrText" }
+    }
+    if (Test-Path -LiteralPath $selfTestStdout -PathType Leaf) {
+      $stdoutText = (Get-Content -LiteralPath $selfTestStdout -Raw -ErrorAction SilentlyContinue).Trim()
+      if ($stdoutText) { $diagnostics += "stdout: $stdoutText" }
+    }
+    throw "[ARM64_X86_FORMATTER_SELFTEST_FAILED] Exit=$($process.ExitCode); $($diagnostics -join '; ')"
   }
   $selfTest = Get-Content -LiteralPath $selfTestResult -Raw | ConvertFrom-Json
   if ($selfTest.passed -ne $true -or
@@ -110,10 +142,19 @@ try {
       @($selfTest.features).Count -ne 6) {
     throw '[ARM64_X86_FORMATTER_SELFTEST_CONTRACT_INVALID]'
   }
+  $selfTestPassed = $true
 } finally {
   $process.Dispose()
   if (Test-Path -LiteralPath $selfTestResult) {
+    if (-not $selfTestPassed) {
+      Copy-Item -LiteralPath $selfTestResult -Destination "$OutputReceipt.selftest-response.json" -Force
+    }
     Remove-Item -LiteralPath $selfTestResult -Force
+  }
+  if ($selfTestPassed) {
+    foreach ($path in @($selfTestStdout, $selfTestStderr)) {
+      if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Force }
+    }
   }
 }
 
@@ -134,8 +175,6 @@ $receipt = [ordered]@{
   real_wps_tested = $false
   release_ready = $false
 }
-$outputParent = Split-Path -Parent $OutputReceipt
-if ($outputParent) { New-Item -ItemType Directory -Path $outputParent -Force | Out-Null }
 [IO.File]::WriteAllText($OutputReceipt, ($receipt | ConvertTo-Json -Depth 6), (New-Object Text.UTF8Encoding($false)))
 Write-Output "ARM64_X86_FORMATTER_EVIDENCE=$OutputReceipt"
 Write-Output "ARM64_X86_FORMATTER_STATUS=$($receipt.status)"

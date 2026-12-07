@@ -4,6 +4,10 @@ on:
   push:
     branches:
       - qa/rc1-windows10-arm64-compat-20261207
+    paths-ignore:
+      - 'qa/vm-lab/scripts/verify-windows-arm64-x86-formatter-host.ps1'
+      - '.github/workflows/cloud-rc1-arm64-win10-formatter-compat.yml'
+      - '.github/workflows/cloud-rc1-arm64-win10-retest.yml'
   workflow_dispatch:
 
 permissions:

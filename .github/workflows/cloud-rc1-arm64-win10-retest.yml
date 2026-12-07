@@ -1,0 +1,77 @@
+name: Retest existing Windows ARM64 x86 formatter candidate
+
+on:
+  push:
+    branches:
+      - qa/rc1-windows10-arm64-compat-20261207
+    paths:
+      - 'qa/vm-lab/scripts/verify-windows-arm64-x86-formatter-host.ps1'
+      - '.github/workflows/cloud-rc1-arm64-win10-retest.yml'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rc1-win10-arm64-existing-candidate-retest
+  cancel-in-progress: true
+
+jobs:
+  installed-candidate-retest:
+    name: Reuse exact prior unsigned candidate and rerun installed x86 formatter smoke
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    env:
+      SOURCE_SHA: e23031788f9a4379b08d982536f34668e6e53823
+      EXPECTED_INSTALLER_SHA256: a202628d378c807e1e1fb706bafc2fb21b6d1496b58d860f7204af2d4a94a6d8
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: RC1-Windows10-ARM64-UNSIGNED-EXE-BUILD-ONLY-e23031788f9a4379b08d982536f34668e6e53823
+          path: artifacts/existing-candidate
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47746219631
+
+      - name: Verify the exact previously built installer and source receipt
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(Get-ChildItem -LiteralPath 'artifacts/existing-candidate' -Recurse -File -Filter 'PartyOps_1.4.6-rc.1_windows10_arm64_BUILD_ONLY_UNVERIFIED.exe')
+          if ($files.Count -ne 1) { throw "[EXISTING_CANDIDATE_COUNT_INVALID] $($files.Count)" }
+          $exe = $files[0].FullName
+          $receiptPath = "$exe.candidate.json"
+          if (-not (Test-Path -LiteralPath $receiptPath -PathType Leaf)) { throw '[EXISTING_CANDIDATE_RECEIPT_MISSING]' }
+          $receipt = Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+          $actual = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:EXPECTED_INSTALLER_SHA256 -or
+              $receipt.sha256 -ne $actual -or
+              $receipt.source_commit -ne $env:SOURCE_SHA -or
+              $receipt.release_ready -ne $false -or
+              $receipt.windows10_arm64_tested -ne $false) {
+            throw '[EXISTING_CANDIDATE_PROVENANCE_INVALID]'
+          }
+          "CANDIDATE_EXE=$exe" >> $env:GITHUB_ENV
+          "CANDIDATE_SHA256=$actual" >> $env:GITHUB_ENV
+
+      - name: Re-run install, installed manifest, x86 formatter emulation and uninstall
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'arm64-existing-candidate-retest'
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          & scripts/rc1-windows10-arm64-converged-smoke.ps1 -Installer $env:CANDIDATE_EXE -ExpectedSha256 $env:CANDIDATE_SHA256 -OutputDirectory $out -ConfirmEphemeralHostedRunner
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: RC1-Windows10-ARM64-existing-candidate-retest-${{ github.sha }}
+          path: ${{ runner.temp }}/arm64-existing-candidate-retest/
+          if-no-files-found: warn
+          retention-days: 14
