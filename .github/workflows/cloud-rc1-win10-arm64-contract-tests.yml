@@ -6,6 +6,9 @@ on:
       - qa/rc1-windows10-arm64-compat-20261207
     paths:
       - 'backend/tests/test_windows_runtime_identity.py'
+      - 'backend/app/windows_runtime_identity.py'
+      - 'packaging/windows/PartyOps.iss'
+      - 'scripts/rc1_arm64_assemble_installer.py'
 
 permissions:
   contents: read
