@@ -84,3 +84,7 @@ Do not mark the Win10 ARM64 profile supported until all of the following are cap
 7. **Negative tests** — block Windows builds below 19045, missing x86 .NET 4.8, absent/ambiguous WPS COM registration, x64 or ARM64EC payloads, tampered manifest/files, and attempts to use the production update channel.
 
 The evidence bundle must include OS/build/architecture, candidate installer SHA-256, installed manifest and PE audit, formatter/WPS process architecture proof, WPS signer/version/COM identity, test receipts, and redacted logs. Do not include user documents, passwords, recovery codes, or private business data.
+
+## x64 CRT isolation order
+
+The nine-entry native application-only artifact contained one known x64 `vcruntime140_1.dll` in `_internal` (SHA-256 `47b622f5d31d62c5609d2b439ceab507ab3dda8f212969f8a5c968a04f3c3ec5`). This is not an allowed Win10 ARM64 runtime dependency. The existing CRT import auditor is the only permitted path to remove it: it verifies the exact known hash, scans regular and delay-loaded imports, blocks if any PE imports it, verifies native ARM64 `vcruntime140.dll` and `msvcp140.dll`, and only then removes the unused x64 file. The strict whole-bundle PE audit is now sequenced after that removal and before installer compilation; it still rejects every x64, ARM64EC, ARM64X, or misplaced x86 PE in the final candidate. The x86 .NET 4.8 formatter remains the sole x86 exception.
