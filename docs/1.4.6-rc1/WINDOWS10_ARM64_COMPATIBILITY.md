@@ -29,12 +29,13 @@ References:
 
 | Gate | Required evidence | Current status |
 |---|---|---|
-| Original formatter source | Locked snapshot and unchanged formatter business rules | Existing source reused |
-| x86/.NET 4.8 host build | x86 PE, source-host hash, six-feature host self-test | CI job added; pending run |
-| ARM64 x86 emulation | IsWow64Process2: process I386, native ARM64; host self-test | CI job added; pending run |
-| Package identity | Native ARM64 main executable, arm64-win10-qa, build >= 19045 | Contract tests added; pending run |
-| Windows 10 ARM64 guest | Real Windows 10 22H2 ARM64 install/upgrade/rollback | Not yet tested |
-| Real WPS automation | x86 WPS, golden document and six functions / 25 capabilities | Not yet tested |
+| Original formatter source | Locked snapshot and unchanged formatter business rules | Reused unchanged |
+| x86/.NET 4.8 host build | x86 PE, source-host hash, six-feature host self-test | PASS in run 47765376712 |
+| ARM64 x86 emulation | IsWow64Process2: process I386, native ARM64; .NET 4.8 x86 registry view; host self-test | PASS on Windows 11 ARM64 proxy only |
+| Package identity | Native ARM64 main executable, arm64-win10-qa, build >= 19045 | Contract PASS; real Windows 10 guest still pending |
+| Installer smoke | Install, installed manifest/hash, native entrypoints, startup, launcher preflight, uninstall | PASS on ephemeral Windows 11 ARM64 runner only |
+| Windows 10 ARM64 guest | Real Windows 10 22H2 ARM64 install/upgrade/rollback | NOT TESTED |
+| Real WPS automation | x86 WPS, golden document and six functions / 25 capabilities | NOT TESTED |
 | Release signing and update channel | Formal signing, complete target-OS acceptance | Disabled |
 
 A Windows 11 ARM64 hosted runner is only an x86-emulation proxy. Its success must never be reported as Windows 10 ARM64 acceptance.
@@ -42,3 +43,18 @@ A Windows 11 ARM64 hosted runner is only an x86-emulation proxy. Its success mus
 ## Lifecycle warning
 
 Windows 10 22H2 reached end of support on 2025-10-14 for ordinary Home/Pro servicing. Any deployment must separately account for applicable ESU or LTSC servicing status and organizational security requirements.
+
+
+## Latest cloud validation · 2026-12-07
+
+Source commit: `bdfc7a4ee47cb465b2d8075d865a682dd7f68b3a`
+
+- [GitHub Actions run 47765376712](https://github.com/linsky-dev/PartyOps/actions/runs/47765376712) completed successfully.
+- The unchanged C# formatter source built as an x86/.NET Framework 4.8 host. The native Windows 11 ARM64 runner confirmed x86 emulation through `IsWow64Process2`, checked the 32-bit .NET Framework registry view (Release >= 528372), and passed the formatter host self-test.
+- The full native ARM64 backend regression completed with **2,684 passed, 41 skipped**; the configured line/branch coverage gate (95%/92%) passed.
+- The unsigned candidate installer was created and then installed into a unique temporary directory on an ephemeral Windows 11 ARM64 runner. Installed manifest and binary hashes, nine native ARM64 application entrypoints, frozen startup self-test, launcher manifest preflight, x86 formatter emulation, and uninstall all passed.
+- Candidate artifact: [RC1-Windows10-ARM64-UNSIGNED-EXE-BUILD-ONLY](https://github.com/linsky-dev/PartyOps/actions/runs/47765376712/artifacts/16038741886) (443,224,107 bytes; temporary GitHub Actions artifact).
+
+The candidate receipt deliberately remains `release_ready=false`, `windows10_arm64_tested=false`, `real_wps_tested=false`, and `update_channel_enabled=false`. The Windows 11 ARM64 runner is only an emulation/installer proxy. It does **not** prove Windows 10 ARM64 installation, upgrade, rollback, or real WPS automation. Do not publish or distribute this unsigned build-only artifact as a supported Windows 10 ARM64 release.
+
+A lightweight contract-test workflow now runs the Windows ARM64 package identity and Inno Setup profile tests without rebuilding the 443 MB installer when only the test file or this document changes.
