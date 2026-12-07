@@ -11,6 +11,7 @@ on:
       - '.github/workflows/cloud-rc1-win10-arm64-contract-tests.yml'
       - 'backend/tests/test_windows_runtime_identity.py'
       - 'backend/tests/test_official_format_source_host.py'
+      - 'scripts/rc1_arm64_assemble_installer.py'
       - 'docs/1.4.6-rc1/WINDOWS10_ARM64_COMPATIBILITY.md'
   workflow_dispatch:
 
