@@ -537,7 +537,7 @@ def test_arm64_bundle_pe_audit_rejects_invalid_pe_signature(tmp_path: Path) -> N
     data = bytearray(134)
     data[:2] = b"MZ"
     data[60:64] = (128).to_bytes(4, "little")
-    data[128:132] = b"PX\\0\\0"
+    data[128:132] = b"PX" + bytes(2)
     data[132:134] = (0xAA64).to_bytes(2, "little")
     malformed.write_bytes(data)
 
