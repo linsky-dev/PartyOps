@@ -426,6 +426,11 @@ begin
     ErrorMessage := '[ARM64_VC_REDIST_VERSION_UNPROVEN] 无法确认微软 ARM64 Visual C++ 运行库版本。';
     exit;
   end;
+  if not FileExists(ExpandConstant('{sys}\msvcp140_2.dll')) then
+  begin
+    ErrorMessage := '[ARM64_VC_REDIST_MSVCP140_2_MISSING] 系统未提供 LibreOffice ARM64 文档转换所需的 msvcp140_2.dll。';
+    exit;
+  end;
   Log('[ARM64_VC_REDIST_READY] ' + RuntimeVersion + ' exit=' + IntToStr(ResultCode));
   Result := True;
 end;
