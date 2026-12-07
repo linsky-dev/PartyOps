@@ -99,3 +99,7 @@ The exact-source Windows 11 ARM64 runner completed the full backend suite with t
 - One formatter golden-document test was skipped because the hosted runner does not have the required Chinese official-document fonts; this does not count as real WPS/Windows 10 acceptance.
 
 The corrected full pipeline is now running as [47807400038](https://github.com/linsky-dev/PartyOps/actions/runs/47807400038), using the updated assembler and strict PE audit after x64 CRT isolation. It must complete its own native regression, final bundle audit, installer build, and hosted install/uninstall smoke before a build-only candidate is accepted.
+
+## Latest x86 formatter emulation proxy · run 47807400038
+
+The exact proxy receipt records host architecture `Arm64`, formatter process machine `I386`, native machine `ARM64`, x86 .NET Framework Release `533509` (minimum 528372), and a passing formatter self-test. The host binary hash is bound to the x86 formatter artifact. The receipt explicitly keeps `windows10_arm64_tested=false`, `real_wps_tested=false`, and `release_ready=false`; this remains a Windows 11 ARM64 emulation proxy only.
