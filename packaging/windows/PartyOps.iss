@@ -104,6 +104,7 @@ Name: "{commonappdata}\PartyOps-System"; Permissions: admins-full system-full
 ; Separate streams avoid decompressing hundreds of MB on random access.
 Source: "{#SourcePath}\validate-install-path.ps1"; Flags: dontcopy solidbreak
 #ifdef PartyOpsArm64Win10QA
+; Offline Microsoft ARM64 VC runtime prerequisite; extracted to temporary storage, never installed as app payload.
 Source: "{#PrerequisiteRoot}\vc_redist.arm64.exe"; Flags: dontcopy solidbreak
 #endif
 #ifndef PartyOpsArm64QA
