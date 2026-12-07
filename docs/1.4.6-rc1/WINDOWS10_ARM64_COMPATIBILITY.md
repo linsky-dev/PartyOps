@@ -63,3 +63,17 @@ A lightweight contract-test workflow now runs the Windows ARM64 package identity
 ## Hosted validation boundary
 
 GitHub's [published hosted-runner matrix](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) currently lists Windows ARM64 only as Windows 11 ARM64 (`windows-11-arm` / `windows-11-vs2026-arm`); it does not list a Windows 10 ARM64 hosted image. Microsoft's [Azure Windows-on-Arm VM quickstart](https://learn.microsoft.com/en-us/windows/arm/create-arm-vm) and [Windows 11 Arm ISO guidance](https://learn.microsoft.com/en-us/windows/arm/iso) likewise describe Windows 11 Arm64 VMs. Therefore a hosted Windows 11 ARM64 pass remains a proxy for x86 emulation and installer behavior, not a substitute for a Windows 10 22H2 ARM64 guest. The final package remains build-only until a real Windows 10 ARM64 device or a verified Windows 10 ARM64 guest runs installation, upgrade, rollback, x86 WPS COM automation, and golden-document parity.
+
+## Required real-device acceptance sequence
+
+Do not mark the Win10 ARM64 profile supported until all of the following are captured from the same disposable Windows 10 ARM64 guest/device and bound to the exact candidate SHA-256:
+
+1. **Host identity** — Windows 10 22H2 build 19045, native OS architecture ARM64, and native PartyOps PE machine ARM64. Record `IsWow64Process2` results for the formatter host as process I386 / native ARM64.
+2. **Runtime prerequisites** — x86 .NET Framework 4.8 registry view reports Release >= 528372; no x64-only PE exists in the installed PartyOps runtime; the complete installed manifest and every installed file hash verify.
+3. **WPS x86 identity** — the installed WPS executable is a validly signed x86 PE, its 32-bit COM registration resolves to that same executable, and the COM server starts from the x86 formatter process. A 64-bit registry lookup alone is not proof.
+4. **Installation lifecycle** — fresh install to the default path, fresh install to a non-default path, upgrade over the prior supported PartyOps version without uninstalling first, preserve user data, rollback, and clean uninstall. Include the case where a previously configured drive/path no longer exists.
+5. **Product runtime** — launcher, startup preflight, local-only operation, personal mode, account recovery, data directory selection, database migration, file import/export, and backup/restore pass without requiring network access after installation.
+6. **Real formatter parity** — use the existing locked source and golden DOCX fixtures. Exercise all six formatter features and all 25 declared capabilities through the installed PartyOps path; compare the resulting DOCX semantic signature and PDF page count, page dimensions, and page pixels with the approved golden output.
+7. **Negative tests** — block Windows builds below 19045, missing x86 .NET 4.8, absent/ambiguous WPS COM registration, x64 or ARM64EC payloads, tampered manifest/files, and attempts to use the production update channel.
+
+The evidence bundle must include OS/build/architecture, candidate installer SHA-256, installed manifest and PE audit, formatter/WPS process architecture proof, WPS signer/version/COM identity, test receipts, and redacted logs. Do not include user documents, passwords, recovery codes, or private business data.
