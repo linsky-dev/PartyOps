@@ -62,7 +62,7 @@ def pe_machine(path):
                 "invalid PE offset: " + path.name)
         f.seek(offset)
         pe = f.read(6)
-    require(len(pe) == 6 and pe[:4] == b"PE\\0\\0", "invalid PE signature: " + path.name)
+    require(len(pe) == 6 and pe[:4] == b"PE\0\0", "invalid PE signature: " + path.name)
     return struct.unpack_from("<H", pe, 4)[0]
 
 
