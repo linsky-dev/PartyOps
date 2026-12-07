@@ -261,8 +261,7 @@ def main():
             if win10_x86_formatter else "ARM64_NATIVE_APP_OFFICE_INTEGRATION_PASS_BUILD_ONLY"
         ),
         "source_commit": receipt["source_commit"], "pdf_sha256": digest(pdf),
-        "pe_architecture_audit": "PASS_ARM64_WITH_X86_FORMATTER_ONLY",
-        "pe_files_audited": len(pe_rows),
+        "pe_architecture_audit": "PENDING_POST_CRT_ISOLATION",
         "installer_created": False, "release_ready": False, "update_channel_enabled": False
     }
     if win10_x86_formatter:
