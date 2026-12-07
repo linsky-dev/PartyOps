@@ -136,7 +136,7 @@ def test_win10_arm64_installer_installs_and_verifies_native_vc_runtime() -> None
     installer = (REPOSITORY_ROOT / "packaging/windows/PartyOps.iss").read_text(encoding="utf-8")
     workflow = (REPOSITORY_ROOT / ".github/workflows/cloud-rc1-arm64-win10-formatter-compat.yml").read_text(encoding="utf-8")
 
-    assert 'Source: "{#PrerequisiteRoot}\\\\vc_redist.arm64.exe"; Flags: dontcopy solidbreak' in installer
+    assert 'Source: "{#PrerequisiteRoot}\\vc_redist.arm64.exe"; Flags: dontcopy solidbreak' in installer
     assert "ExtractTemporaryFile('vc_redist.arm64.exe')" in installer
     assert "EnsureWindowsArm64VCRuntime(NeedsRestart, RegistryError)" in installer
     assert "HKLM64" in installer
