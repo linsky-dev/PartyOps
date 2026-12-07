@@ -47,8 +47,8 @@ jobs:
           & scripts/build-document-formatter-host.ps1 -Platform x86 -StageDirectory 'artifacts/formatter-host-x86'
           $root = (Resolve-Path 'artifacts/formatter-host-x86').Path
           $record = Get-Content -LiteralPath (Join-Path $root 'source-host.json') -Raw | ConvertFrom-Json
-          $host = Join-Path $root 'PartyOps.DocumentFormatter.Host.exe'
-          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $host).Hash.ToLowerInvariant()
+          $hostExe = Join-Path $root 'PartyOps.DocumentFormatter.Host.exe'
+          $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $hostExe).Hash.ToLowerInvariant()
           if ($record.platform -ne 'windows' -or $record.architecture -ne 'x86' -or
               $record.adapter -ne 'dotnet-framework-com-source' -or $record.host_sha256 -ne $hash) {
             throw '[WIN10_ARM64_X86_FORMATTER_BUILD_RECEIPT_INVALID]'
@@ -118,6 +118,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw '[UV_INSTALL_FAILED]' }
           uv sync --project backend --locked --no-install-project --group dev
           if ($LASTEXITCODE -ne 0) { throw '[BACKEND_LOCKED_ENVIRONMENT_FAILED]' }
+          uv pip install --python backend/.venv/Scripts/python.exe 'pytest==9.1.1'
+          if ($LASTEXITCODE -ne 0) { throw '[PYTEST_INSTALL_FAILED]' }
 
       - name: Run Windows package identity and formatter-host architecture tests
         shell: pwsh
