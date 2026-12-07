@@ -1,0 +1,58 @@
+name: RC1 Windows 10 ARM64 identity and installer contract tests
+
+on:
+  push:
+    branches:
+      - qa/rc1-windows10-arm64-compat-20261207
+    paths:
+      - 'backend/tests/test_windows_runtime_identity.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rc1-win10-arm64-contract-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract-tests:
+    name: Windows package identity and Win10 ARM64 installer contracts
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Resolve the locked backend test environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check 'uv==0.11.7'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv sync --project backend --locked --no-install-project --group dev
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = Join-Path $PWD 'backend/.venv/Scripts/python.exe'
+          uv pip install --python $python 'pytest==9.1.1'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv pip check --python $python
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Windows package identity and installer contract regressions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $python = Join-Path $PWD 'backend/.venv/Scripts/python.exe'
+          Push-Location backend
+          try {
+            & $python -m pytest tests/test_windows_runtime_identity.py -q
+            if ($LASTEXITCODE -ne 0) { throw '[WIN10_ARM64_IDENTITY_CONTRACT_TESTS_FAILED]' }
+          } finally {
+            Pop-Location
+          }
