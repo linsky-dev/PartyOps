@@ -410,3 +410,42 @@ def test_runtime_preflight_requires_x64_crt_only(monkeypatch, tmp_path, architec
         with pytest.raises(wizard.HostStartupError) as exc:
             wizard._preflight_windows_runtime_dependencies(executable, force=True, windows_version=(10, 0))
         assert "vcruntime140_1.dll" in str(exc.value.detail)
+
+def test_win10_arm64_inno_profile_uses_x86_net48_and_build_19045_gate() -> None:
+    """Win10 ARM64 uses x86 emulation/.NET 4.8; do not regress to the Win11 ARM64 path."""
+    root = Path(__file__).resolve().parents[2]
+    installer = (root / "packaging" / "windows" / "PartyOps.iss").read_text(
+        encoding="utf-8"
+    )
+
+    win10_header = installer.split("#ifdef PartyOpsArm64Win10QA", 1)[1].split(
+        "#else", 1
+    )[0]
+    assert "ArchitecturesAllowed=arm64" in win10_header
+    assert "ArchitecturesInstallIn64BitMode=arm64" in win10_header
+    assert "MinVersion=10.0.19045" in win10_header
+
+    assert "DotNet48ReleaseMinimum = 528372;" in installer
+    has_dotnet = installer.split("function HasDotNet48", 1)[1].split(
+        "function EnsureDotNet48", 1
+    )[0]
+    assert (
+        "#ifdef PartyOpsArm64QA\n       HKLM64,\n#else\n       HKLM32,"
+        in has_dotnet
+    )
+
+    ensure_dotnet = installer.split("function EnsureDotNet48", 1)[1].split(
+        "function CanLaunchAfterInstall", 1
+    )[0]
+    win10_dotnet = ensure_dotnet.split("#ifdef PartyOpsArm64Win10QA", 1)[1].split(
+        "#else", 1
+    )[0]
+    assert "[DOTNET48_X86_ARM64_REQUIRED]" in win10_dotnet
+    assert "ExtractTemporaryFile" not in win10_dotnet
+
+    os_gate = installer.split("function ValidateWindows10Arm64Prerequisites", 1)[1].split(
+        "#endif", 1
+    )[0]
+    assert "Version.Major <> 10" in os_gate
+    assert "Version.Minor <> 0" in os_gate
+    assert "Version.Build < 19045" in os_gate
