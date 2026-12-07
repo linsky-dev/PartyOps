@@ -3640,10 +3640,10 @@ def _preflight_windows_runtime_dependencies(
         if (identity.get("package_identity_status") != "verified"
                 or identity.get("execution_kind") != "native"
                 or identity.get("process_architecture") != "arm64"
-                or identity.get("runtime_profile") != "arm64-qa"):
+                or identity.get("runtime_profile") not in {"arm64-qa", "arm64-win10-qa"}):
             raise HostStartupError(
                 RUNTIME_BINARY_INCOMPATIBLE,
-                "此 ARM64 测试包仅支持原生 Windows 11 ARM64，请安装匹配版本。",
+                "此 ARM64 测试包仅支持满足包内最低版本要求的原生 Windows ARM64 系统，请安装匹配版本。",
                 detail=f"identity={identity.get('package_identity_reason', '')}",
             )
         process_arch = "arm64"

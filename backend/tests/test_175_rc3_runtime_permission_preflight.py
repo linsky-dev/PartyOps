@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from app import setup_wizard, startup_selftest
+from app import setup_wizard, startup_selftest, windows_runtime_identity
 from app.windows_host_status import RUNTIME_PERMISSION_DENIED
 
 
@@ -487,6 +487,58 @@ def test_win7_runtime_dependency_preflight_rejects_missing_manifest_and_wrong_ar
             windows_version=(6, 1),
         )
     assert wrong_arch.value.code == "RUNTIME_BINARY_INCOMPATIBLE"
+
+
+
+@pytest.mark.parametrize(
+    ("runtime_profile", "accepted"),
+    [
+        ("arm64-win10-qa", True),
+        ("arm64-qa", True),
+        ("arm64-preview", False),
+    ],
+)
+def test_arm64_runtime_preflight_accepts_only_explicit_qa_profiles(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    runtime_profile: str,
+    accepted: bool,
+) -> None:
+    executable = _write_windows_runtime_fixture(tmp_path, uppercase_vc_paths=True)
+    manifest_path = tmp_path / "release-manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["architecture"] = "arm64"
+    manifest["runtime_profile"] = runtime_profile
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    # Simulate a native ARM64 process after the lower-level identity layer has
+    # verified the hash-bound PE, OS architecture and package-specific minimum OS.
+    monkeypatch.setattr(setup_wizard.sys, "maxsize", 2**63 - 1)
+    monkeypatch.setattr(
+        windows_runtime_identity,
+        "installed_identity",
+        lambda *_args: {
+            "package_identity_status": "verified",
+            "execution_kind": "native",
+            "process_architecture": "arm64",
+            "runtime_profile": runtime_profile,
+            "package_identity_reason": "",
+        },
+    )
+    if accepted:
+        setup_wizard._preflight_windows_runtime_dependencies(
+            executable,
+            force=True,
+            windows_version=(10, 0),
+        )
+    else:
+        with pytest.raises(setup_wizard.HostStartupError) as mismatch:
+            setup_wizard._preflight_windows_runtime_dependencies(
+                executable,
+                force=True,
+                windows_version=(10, 0),
+            )
+        assert mismatch.value.code == "RUNTIME_BINARY_INCOMPATIBLE"
 
 
 @pytest.mark.parametrize("windows_version", [(10, 0), (11, 0)])
