@@ -16,6 +16,8 @@ on:
       - 'scripts/rc1_arm64_assemble_installer.py'
       - 'docs/1.4.6-rc1/WINDOWS10_ARM64_COMPATIBILITY.md'
       - 'qa/vm-lab/arm64-repackage-run.json'
+      - '.github/workflows/cloud-rc1-arm64-pe-diagnostic.yml'
+      - 'qa/vm-lab/arm64-pe-diagnostic-run.json'
   workflow_dispatch:
 
 permissions:
