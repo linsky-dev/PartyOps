@@ -128,3 +128,19 @@ The diagnostic also identified an Office import dependency on \`msvcp140_2.dll\`
 The lightweight contract run [47837900480](https://github.com/linsky-dev/PartyOps/actions/runs/47837900480) passed **115 tests**, including hash-pinned pruning behavior, fail-closed cases for unexpected sidecars/hash mismatches, and the installer prerequisite contract. This is contract evidence only; it does not yet prove the full installer or a Windows 10 ARM64 guest.
 
 The next full pipeline must prove, in order: retained Microsoft redistributable provenance; native Windows 11 ARM64 x86-bootstrapper proxy; hash-pinned Office cleanup; actual DOCX-to-PDF conversion after cleanup; full candidate PE audit; Inno compilation; same-run install, startup, launcher and uninstall smoke. Windows 10 ARM64 guest installation/upgrade/rollback and real x86 WPS COM automation remain mandatory, uncompleted acceptance gates.
+
+## Regression hardening · 2026-12-08
+
+### Recurrence regression test determinism
+
+The full native Windows ARM64 backend run [47840029976](https://github.com/linsky-dev/PartyOps/actions/runs/47840029976) reported 2,700 passed, 41 skipped and one failure in `test_template_recurrence_knowledge_and_contacts_are_maintainable`. The failing assertion expected the edited experience note on the next recurrence instance but the test selected `generated_ids[-1]` from the global `run-due` response. The API processes all active recurrence rules, while the test client/database are session-scoped and shared across the suite; the final returned ID is not guaranteed to belong to the rule created by this test. The test now resolves each generated task and selects by exact `recurrence_rule_id`, checks the PATCH response contains the saved note, verifies `last_task_id`, and selects the next instance by the same rule. Production recurrence logic was not changed.
+
+### Strict PE architecture gate tests
+
+The lightweight ARM64 contract suite now directly tests the final whole-bundle scanner: nine native ARM64 entries plus the isolated x86 formatter host pass; x86 outside `formatter-host/` fails; x64, ARM64EC and ARM64X fail even inside the formatter host; malformed PE signatures fail closed. These tests supplement the exact-hash Office launcher/sidecar pruning tests and do not weaken the package audit.
+
+### Current full pipeline
+
+Exact-source pipeline [47961901598](https://github.com/linsky-dev/PartyOps/actions/runs/47961901598), source commit `683a5d000fb8a4843fba633877f5957e51ba88ba`, is running the full backend regression. Formatter source build, retained ARM64 input provenance and the native Windows 11 ARM64 x86-emulation proxy have passed; the Windows x64 backend regression was still running at the time of this note. Contract-only commits `d602a7df340cd17af9a6b94b044913fc1b44c092` and `ad8b02fd296b39fd8c0994e3deb8b19b493cf452` add PE gate tests and are excluded from the full-rebuild path filter.
+
+The 29 non-native Office PE files identified by diagnostic run [47832799518](https://github.com/linsky-dev/PartyOps/actions/runs/47832799518) are covered by the exact-path/machine/SHA-256 pruning manifest in the assembler. The latest full pipeline must still demonstrate that pruning, CRT import audit, strict PE scan, Inno compilation and same-run install/uninstall all pass before any build-only candidate is considered ready for real-device QA.
