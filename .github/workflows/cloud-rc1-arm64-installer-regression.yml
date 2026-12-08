@@ -98,3 +98,82 @@ jobs:
           path: ${{ runner.temp }}/arm64-installer-regression
           if-no-files-found: warn
           retention-days: 14
+
+  wizard-gui-smoke:
+    name: Interactive Windows 11 ARM64 installer wizard click-through
+    runs-on: windows-11-arm
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Parse interactive wizard QA script
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $path='scripts/qa/rc1-arm64-installer-wizard-gui.ps1'
+          $tokens=$null; $errors=$null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path,[ref]$tokens,[ref]$errors) | Out-Null
+          if(@($errors).Count -gt 0){ $errors | Format-List | Out-String | Write-Error; throw 'WIZARD_GUI_SCRIPT_PARSE_FAILED' }
+
+      - name: Read exact QA installer candidate identity
+        id: candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $config=Get-Content -LiteralPath 'qa/vm-lab/arm64-installer-regression-trigger.json' -Raw | ConvertFrom-Json
+          if([string]$config.source_commit -notmatch '^[0-9a-f]{40}$' -or
+             [string]$config.installer_sha256 -notmatch '^[0-9a-f]{64}$' -or
+             [string]$config.artifact_run_id -notmatch '^\d+$' -or
+             [string]$config.artifact_name -notmatch '^RC1-Windows10-ARM64-UNSIGNED-EXE-BUILD-ONLY-'){
+            throw 'WIZARD_GUI_CANDIDATE_CONFIG_INVALID'
+          }
+          "source_commit=$($config.source_commit)" >> $env:GITHUB_OUTPUT
+          "installer_sha256=$($config.installer_sha256)" >> $env:GITHUB_OUTPUT
+          "artifact_run_id=$($config.artifact_run_id)" >> $env:GITHUB_OUTPUT
+          "artifact_name=$($config.artifact_name)" >> $env:GITHUB_OUTPUT
+
+      - name: Download exact unsigned QA installer artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ steps.candidate.outputs.artifact_name }}
+          path: ${{ runner.temp }}/arm64-wizard-gui-installer
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.candidate.outputs.artifact_run_id }}
+
+      - name: Verify candidate and exercise real wizard Next, Install and Finish buttons
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'arm64-wizard-gui-installer'
+          $installerName='PartyOps_1.4.6-rc.1_windows10_arm64_BUILD_ONLY_UNVERIFIED.exe'
+          $installers=@(Get-ChildItem -LiteralPath $root -Recurse -File -Filter $installerName)
+          if($installers.Count -ne 1){ throw "WIZARD_GUI_INSTALLER_COUNT_INVALID $($installers.Count)" }
+          $installer=$installers[0]
+          $receipt=Get-Content -LiteralPath ($installer.FullName+'.candidate.json') -Raw | ConvertFrom-Json
+          $shaLine=Get-Content -LiteralPath ($installer.FullName+'.sha256') -Raw
+          $actual=(Get-FileHash -Algorithm SHA256 -LiteralPath $installer.FullName).Hash.ToLowerInvariant()
+          if($receipt.source_commit -ne '${{ steps.candidate.outputs.source_commit }}' -or
+             $receipt.sha256 -ne '${{ steps.candidate.outputs.installer_sha256 }}' -or
+             $receipt.release_ready -ne $false -or
+             $actual -ne '${{ steps.candidate.outputs.installer_sha256 }}' -or
+             $shaLine -notmatch '^([0-9a-fA-F]{64})\s+' -or
+             $Matches[1].ToLowerInvariant() -ne $actual){
+            throw 'WIZARD_GUI_CANDIDATE_RECEIPT_OR_HASH_INVALID'
+          }
+          $out=Join-Path $env:RUNNER_TEMP 'arm64-wizard-gui'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          & 'scripts/qa/rc1-arm64-installer-wizard-gui.ps1' -Installer $installer.FullName -ExpectedSha256 $actual -ExpectedSourceCommit '${{ steps.candidate.outputs.source_commit }}' -OutputDirectory $out
+          if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }
+
+      - name: Upload interactive wizard logs and receipt
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: RC1-Windows11-ARM64-interactive-wizard-${{ github.sha }}
+          path: ${{ runner.temp }}/arm64-wizard-gui
+          if-no-files-found: warn
+          retention-days: 14
