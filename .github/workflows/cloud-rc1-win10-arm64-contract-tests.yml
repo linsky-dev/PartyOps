@@ -11,6 +11,8 @@ on:
       - 'backend/app/windows_runtime_identity.py'
       - 'packaging/windows/PartyOps.iss'
       - 'scripts/rc1_arm64_assemble_installer.py'
+      - 'scripts/rc1-windows10-arm64-target-preflight.ps1'
+      - '.github/workflows/cloud-rc1-win10-arm64-contract-tests.yml'
 
 permissions:
   contents: read
@@ -48,6 +50,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           uv pip check --python $python
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Parse read-only Windows 10 ARM64 target preflight PowerShell
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $errors = $null
+          $path = (Resolve-Path 'scripts/rc1-windows10-arm64-target-preflight.ps1').Path
+          [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host $_.Message }
+            throw '[WIN10_ARM64_TARGET_PREFLIGHT_POWERSHELL_PARSE_FAILED]'
+          }
 
       - name: Run Windows package identity and installer contract regressions
         shell: pwsh
