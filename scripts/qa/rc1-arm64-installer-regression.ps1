@@ -2,7 +2,8 @@ param(
   [Parameter(Mandatory=$true)][string]$Installer,
   [Parameter(Mandatory=$true)][string]$ExpectedSha256,
   [Parameter(Mandatory=$true)][string]$ExpectedSourceCommit,
-  [Parameter(Mandatory=$true)][string]$OutputDirectory
+  [Parameter(Mandatory=$true)][string]$OutputDirectory,
+  [switch]$OnlyStaleDrive
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
@@ -28,13 +29,13 @@ function Get-PeMachine([string]$Path) {
     return [int]$r.ReadUInt16()
   } finally { $s.Dispose() }
 }
-function Invoke-Setup([string]$Stage,[string[]]$Arguments,[bool]$ExpectSuccess) {
+function Invoke-Setup([string]$Stage,[string[]]$Arguments,[bool]$ExpectSuccess,[int]$TimeoutSeconds=900) {
   $log=Join-Path $OutputDirectory "$Stage-inno.log"
   $setupArgs=@($Arguments)+@('/LOG="' + $log + '"')
   $timer=[Diagnostics.Stopwatch]::StartNew()
   $p=Start-Process -FilePath $Installer -ArgumentList $setupArgs -PassThru
   try {
-    if(-not $p.WaitForExit(900000)){
+    if(-not $p.WaitForExit($TimeoutSeconds * 1000)){
       try{$p.Kill()}catch{}
       throw "INSTALLER_TIMEOUT $Stage"
     }
@@ -224,6 +225,7 @@ $Report=[ordered]@{
   windows10_arm64_tested=$false
   real_wps_tested=$false
   status='RUNNING'
+  only_stale_drive=[bool]$OnlyStaleDrive
   scenarios=[ordered]@{}
 }
 $reportPath=Join-Path $OutputDirectory 'installer-regression-receipt.json'
@@ -244,6 +246,7 @@ try {
   if(Test-Path -LiteralPath $control){ throw 'HOSTED_RUNNER_HAS_PREEXISTING_PARTYOPS_CONTROL_ROOT' }
   Assert-NoPartyOpsServices
 
+  if(-not $OnlyStaleDrive){
   # Scenario 1: arbitrary Unicode/space program path, independent data path,
   # exact manifest/hash audit, same-version in-place reinstall, data retention.
   $id=[guid]::NewGuid().ToString('N')
@@ -275,13 +278,17 @@ try {
   if(Test-Path -LiteralPath $qaRoot){ Remove-Item -LiteralPath $qaRoot -Recurse -Force }
   Assert-NoPartyOpsServices
 
+  }
+
   # Scenario 2: old E: installation and data pointers are stale. First prove
   # unattended setup fails closed without explicit acknowledgement, then prove
   # the acknowledged path falls back to a fresh local location without claiming
   # that data from the detached disk was recovered.
   $staleInstall="E:\PartyOps-Old-Install-$id"
   $staleData="E:\PartyOps-Old-Data-$id"
-  if(Test-Path -LiteralPath (Join-Path $staleInstall 'PartyOps.exe')){ throw 'STALE_E_TEST_PATH_COLLISION' }
+  $eDrive=Get-PSDrive -Name E -ErrorAction SilentlyContinue
+  Write-Stage 'e_drive_root_present' ([bool]$eDrive)
+  if($eDrive -and (Test-Path -LiteralPath (Join-Path $staleInstall 'PartyOps.exe'))){ throw 'STALE_E_TEST_PATH_COLLISION' }
   $fallbackProgram=Join-Path $env:ProgramFiles 'PartyOps'
   if(Test-Path -LiteralPath $fallbackProgram){ throw 'DEFAULT_PARTYOPS_INSTALL_ALREADY_EXISTS' }
   New-Item -ItemType Directory -Force $control | Out-Null
@@ -290,7 +297,7 @@ try {
   Write-Utf8NoBom (Join-Path $control 'mode.json') '{"format_version":1,"mode":"personal"}'
   Write-Utf8NoBom (Join-Path $control 'install-data-dir.txt') $staleData
   Set-StaleInstallRegistry $staleInstall
-  $negativeLog=Invoke-Setup 'missing-old-data-disk-no-ack' @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') $false
+  $negativeLog=Invoke-Setup 'missing-old-data-disk-no-ack' @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART') $false 60
   $negativeText=Get-Content -LiteralPath $negativeLog -Raw
   if($negativeText -notmatch 'PARTYOPS_OLD_DATA_DISK_MISSING'){ throw 'MISSING_DATA_NEGATIVE_TEST_DID_NOT_REPORT_EXPECTED_DIAGNOSTIC' }
   if(Test-Path -LiteralPath (Join-Path $fallbackProgram 'PartyOps.exe')){ throw 'MISSING_DATA_NEGATIVE_TEST_PARTIALLY_INSTALLED' }
