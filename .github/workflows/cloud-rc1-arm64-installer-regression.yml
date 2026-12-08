@@ -1,0 +1,87 @@
+name: RC1 Windows ARM64 installed-package extended regression
+
+on:
+  push:
+    branches:
+      - qa/rc1-windows10-arm64-compat-20261207
+    paths:
+      - 'qa/vm-lab/arm64-installer-regression-trigger.json'
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rc1-arm64-installed-package-regression
+  cancel-in-progress: false
+
+jobs:
+  installer-regression:
+    name: Native ARM64 cloud installer path, reinstall, data retention and stale-drive tests
+    runs-on: windows-11-arm
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - name: Read the exact previously built QA candidate receipt
+        id: candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $config=Get-Content -LiteralPath 'qa/vm-lab/arm64-installer-regression-trigger.json' -Raw | ConvertFrom-Json
+          if ([string]$config.source_commit -notmatch '^[0-9a-f]{40}$' -or
+              [string]$config.installer_sha256 -notmatch '^[0-9a-f]{64}$' -or
+              [string]$config.artifact_run_id -notmatch '^\d+$' -or
+              [string]$config.artifact_name -notmatch '^RC1-Windows10-ARM64-UNSIGNED-EXE-BUILD-ONLY-') {
+            throw 'ARM64_INSTALLER_REGRESSION_CONFIG_INVALID'
+          }
+          "source_commit=$($config.source_commit)" >> $env:GITHUB_OUTPUT
+          "installer_sha256=$($config.installer_sha256)" >> $env:GITHUB_OUTPUT
+          "artifact_run_id=$($config.artifact_run_id)" >> $env:GITHUB_OUTPUT
+          "artifact_name=$($config.artifact_name)" >> $env:GITHUB_OUTPUT
+
+      - name: Download the exact unsigned installer artifact from the completed build run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: ${{ steps.candidate.outputs.artifact_name }}
+          path: ${{ runner.temp }}/arm64-installer-artifact
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ steps.candidate.outputs.artifact_run_id }}
+
+      - name: Verify candidate receipt and run additional native ARM64 install scenarios
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=Join-Path $env:RUNNER_TEMP 'arm64-installer-artifact'
+          $installerName='PartyOps_1.4.6-rc.1_windows10_arm64_BUILD_ONLY_UNVERIFIED.exe'
+          $installers=@(Get-ChildItem -LiteralPath $root -Recurse -File -Filter $installerName)
+          if($installers.Count -ne 1){ throw "ARM64_QA_INSTALLER_COUNT_INVALID $($installers.Count)" }
+          $installer=$installers[0]
+          $receiptPath=$installer.FullName + '.candidate.json'
+          $shaPath=$installer.FullName + '.sha256'
+          foreach($path in @($receiptPath,$shaPath)){ if(-not (Test-Path -LiteralPath $path -PathType Leaf)){ throw "ARM64_QA_RECEIPT_MISSING $path" } }
+          $receipt=Get-Content -LiteralPath $receiptPath -Raw | ConvertFrom-Json
+          if($receipt.source_commit -ne '${{ steps.candidate.outputs.source_commit }}' -or
+             $receipt.sha256 -ne '${{ steps.candidate.outputs.installer_sha256 }}' -or
+             $receipt.windows10_arm64_tested -ne $false -or
+             $receipt.release_ready -ne $false){ throw 'ARM64_QA_CANDIDATE_RECEIPT_INVALID' }
+          $shaLine=Get-Content -LiteralPath $shaPath -Raw
+          if($shaLine -notmatch '^([0-9a-fA-F]{64})\s+'){ throw 'ARM64_QA_SHA256_FILE_INVALID' }
+          if($Matches[1].ToLowerInvariant() -ne '${{ steps.candidate.outputs.installer_sha256 }}'){ throw 'ARM64_QA_SHA256_FILE_MISMATCH' }
+          $out=Join-Path $env:RUNNER_TEMP 'arm64-installer-regression'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          & 'scripts/qa/rc1-arm64-installer-regression.ps1' -Installer $installer.FullName -ExpectedSha256 '${{ steps.candidate.outputs.installer_sha256 }}' -ExpectedSourceCommit '${{ steps.candidate.outputs.source_commit }}' -OutputDirectory $out
+          if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }
+
+      - name: Upload redacted installer regression receipts and logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: RC1-Windows11-ARM64-installed-installer-regression-${{ github.sha }}
+          path: ${{ runner.temp }}/arm64-installer-regression
+          if-no-files-found: warn
+          retention-days: 14
