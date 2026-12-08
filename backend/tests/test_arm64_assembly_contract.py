@@ -215,10 +215,12 @@ def test_win10_arm64_installer_installs_and_verifies_native_vc_runtime() -> None
     assert "WINDOWS11_ARM64_X86_BOOTSTRAPPER_PROXY_PASS" in workflow
 
 
-def test_win10_arm64_target_preflight_is_read_only_and_fail_closed() -> None:
+def test_win10_arm64_target_preflight_is_non_destructive_and_fail_closed() -> None:
     script = (REPOSITORY_ROOT / "scripts/rc1-windows10-arm64-target-preflight.ps1").read_text(encoding="utf-8")
 
     for required in (
+        "ExpectedSourceCommit",
+        "ValidatePattern('^[0-9a-f]{40}$')",
         "TARGET_WINDOWS10_22H2_ARM64_REQUIRED",
         "arm64-win10-qa",
         "RegistryView]::Registry32",
@@ -227,11 +229,18 @@ def test_win10_arm64_target_preflight_is_read_only_and_fail_closed() -> None:
         "TARGET_MANIFEST_FILE_HASH_MISMATCH",
         "TARGET_PACKAGE_PE_MUST_BE_ARM64",
         "TARGET_FORMATTER_PE_MUST_BE_X86",
+        "Invoke-FormatterSelfTest -FormatterPath $formatterExe",
+        "IsWow64Process2",
+        "formatter_x86_emulation_tested",
+        "formatter_process_machine",
+        "formatter_selftest_passed",
         "wps_com_activation_tested = $false",
         "real_wps_formatting_tested = $false",
         "network_access_used = $false",
+        "[IO.Directory]::Delete($tempRoot, $true)",
     ):
         assert required in script
 
-    for forbidden in ("Start-Process", "Remove-Item", "Set-ItemProperty", "Invoke-WebRequest", "Invoke-RestMethod"):
+    assert "Start-Process -FilePath $FormatterPath" in script
+    for forbidden in ("Remove-Item", "Set-ItemProperty", "Invoke-WebRequest", "Invoke-RestMethod", "Get-AuthenticodeSignature"):
         assert forbidden not in script
