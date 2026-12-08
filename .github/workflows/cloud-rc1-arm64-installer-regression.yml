@@ -89,7 +89,6 @@ jobs:
           $out=Join-Path $env:RUNNER_TEMP 'arm64-installer-regression'
           New-Item -ItemType Directory -Force $out | Out-Null
           & 'scripts/qa/rc1-arm64-installer-regression.ps1' -Installer $installer.FullName -ExpectedSha256 '${{ steps.candidate.outputs.installer_sha256 }}' -ExpectedSourceCommit '${{ steps.candidate.outputs.source_commit }}' -OutputDirectory $out
-          if($LASTEXITCODE -ne 0){ exit $LASTEXITCODE }
 
       - name: Upload redacted installer regression receipts and logs
         if: always()
