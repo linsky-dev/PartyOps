@@ -159,7 +159,7 @@ Exact-source pipeline [47975184770](https://github.com/linsky-dev/PartyOps/actio
 
 **Acceptance boundary remains unchanged:** the hosted runner is Windows 11 ARM64. The candidate receipt explicitly records `windows10_arm64_tested=false`, `real_wps_tested=false`, `native_upgrade_rollback_accepted=false`, `release_ready=false`, and `update_channel_enabled=false`. This proves a complete unsigned build and Windows 11 ARM64 proxy install/uninstall only. It does not prove Windows 10 22H2 ARM64 installation, upgrade, rollback, or real x86 WPS COM/golden-document parity. Keep the PR in draft; do not merge to production, sign as a release, enable updates, or publish the artifact.
 
-The hosted install smoke uses a disposable path containing Chinese characters and spaces, but it is not a substitute for target-device testing with the prior supported installation, a missing former drive, custom data location, and rollback.
+The hosted regression now separately covers a disposable Chinese/space-containing program path, an independent custom data path, same-version in-place reinstall, preservation of a data sentinel across reinstall/uninstall, missing former E: drive fail-closed behavior, explicit acknowledgement and fallback to the local Program Files / ProgramData paths, and uninstall. It remains a Windows 11 ARM64 hosted test, not a substitute for Windows 10 22H2 ARM64 execution, actual WPS COM/golden-document testing, prior-version upgrade, or rollback.
 
 
 ## Non-destructive Windows 10 ARM64 target preflight · 2026-12-08
@@ -178,3 +178,37 @@ The script is non-destructive apart from writing the requested evidence JSON and
 This is deliberately **preflight evidence only**. It does not activate WPS COM, validate the WPS publisher signature, run actual formatter jobs, compare golden documents, test upgrade/rollback, or enable the production update channel. Those remain separate acceptance gates. The script does not contact the network or modify installed PartyOps files, WPS, registry, or user documents.
 
 The updated contract workflow [47975184728](https://github.com/linsky-dev/PartyOps/actions/runs/47975184728) passed: the PowerShell 7 parser accepted the script, Windows PowerShell 5.1 executed its fail-closed negative test on a non-target host and emitted the expected blocked receipt, and the Windows package-identity/installer contract suite completed successfully. The existing native Windows 11 ARM64 proxy workflow separately passed the same x86 formatter host's .NET 4.8 self-test. The new target script's combined OS/manifest/formatter preflight has not yet been executed on a real Windows 10 ARM64 target.
+
+
+## Extended installed-package regression · 2026-12-08
+
+The same exact unsigned installer artifact from build run [47975184770](https://github.com/linsky-dev/PartyOps/actions/runs/47975184770), EXE SHA-256 `25384a599a5c81ae5b2599b5b37c1e2bff48a610a78b52a55763ae4230dd5d2d`, was exercised on a disposable native Windows 11 ARM64 Enterprise build 26200 runner. No application or packaging source was changed for these tests.
+
+### Custom program/data paths, same-version reinstall and uninstall
+
+Run [48033939732](https://github.com/linsky-dev/PartyOps/actions/runs/48033939732) completed the custom-path portion before a test-harness-only error in its subsequent E: drive probe. Its receipt confirms:
+
+- Fresh install to a custom Chinese/space-containing program path and independent data directory succeeded in **184.14 seconds**.
+- Same-version in-place reinstall to the same path succeeded in **167.18 seconds**.
+- Both installs verified all **22,394** release-manifest file hashes, all **453** installed payload PE files (439 native ARM64, 14 x86 formatter-host), and **9** native ARM64 entrypoints.
+- Startup self-test, launcher background preflight and x86/.NET 4.8 formatter emulation self-test passed after both installs.
+- Uninstall completed in **9.02 seconds**; the uninstaller's second-phase cleanup receipt succeeded and the custom data sentinel remained after uninstall.
+- The run stopped before the E: scenario because the PowerShell test harness called `Test-Path E:\...` on a runner where E: did not exist. This was corrected by probing `Get-PSDrive` first; it was not an installer failure.
+
+### Missing E: drive and explicit fallback
+
+Focused run [48037226042](https://github.com/linsky-dev/PartyOps/actions/runs/48037226042) passed the missing-drive scenario using the exact same installer hash:
+
+- The hosted runner confirmed `E:` was absent.
+- With no `/ALLOWMISSINGDATA=1` acknowledgement, setup exited with code **1** in **3.96 seconds**, logged the expected `PARTYOPS_OLD_DATA_DISK_MISSING` diagnostic, and failed closed before partial installation.
+- With explicit `/ALLOWMISSINGDATA=1`, setup exited with code **0** in **155.42 seconds** and installed to the local default Program Files location. The persisted data directory was verified as `C:\ProgramData\PartyOps-Data`, not the unavailable E: path.
+- The fallback install again verified **22,394** manifest files, **453** payload PE files (439 ARM64, 14 x86 formatter-host), and **9** native ARM64 entrypoints. Startup and x86 formatter-emulation self-tests passed.
+- Final uninstall completed in **11.97 seconds**. The receipt status is `PASS_WINDOWS11_ARM64_CLOUD_INSTALLER_REGRESSION`.
+
+The focused workflow receipt is available as artifact [16156793351](https://github.com/linsky-dev/PartyOps/actions/runs/48037226042/artifacts/16156793351).
+
+### Cloud acceptance summary and remaining gates
+
+The cloud-tested installer paths above passed: exact artifact/hash, custom path, independent data path, same-version reinstall, data retention, missing-drive fail-closed, explicit local fallback, installed manifest/hash audit, PE architecture audit, startup self-test, x86 formatter emulation and uninstall.
+
+Still **not proven**: actual Windows 10 22H2 ARM64 installation (the runner is Windows 11 ARM64), GUI wizard button clickability in an interactive desktop session, real WPS COM and golden-document parity, upgrade from a previously released version, and rollback. The package remains unsigned QA-only; no production update channel is enabled. Install duration of roughly **155–184 seconds** remains a performance item for later optimization. Startup self-tests also emit an OpenSSL legacy-provider warning; required RSA/SM3/SM4-GCM checks pass, but optional legacy-algorithm usage should be reviewed separately.
