@@ -245,11 +245,11 @@ try {
   $control=Join-Path $env:ProgramData 'PartyOps'
   if(Test-Path -LiteralPath $control){ throw 'HOSTED_RUNNER_HAS_PREEXISTING_PARTYOPS_CONTROL_ROOT' }
   Assert-NoPartyOpsServices
+  $id=[guid]::NewGuid().ToString('N')
 
   if(-not $OnlyStaleDrive){
   # Scenario 1: arbitrary Unicode/space program path, independent data path,
   # exact manifest/hash audit, same-version in-place reinstall, data retention.
-  $id=[guid]::NewGuid().ToString('N')
   $qaRoot="C:\PartyOps-Installer-QA-$id"
   $program=Join-Path $qaRoot 'Program Files 中文 空格'
   $data=Join-Path $qaRoot 'Business Data 中文 空格'
