@@ -217,6 +217,7 @@ try {
   $program=Join-Path $qaRoot 'Program Files 中文 空格'
   $data=Join-Path $qaRoot 'Business Data 中文 空格'
   New-Item -ItemType Directory -Force $control | Out-Null
+  New-Item -ItemType Directory -Force $data | Out-Null
   Write-Utf8NoBom (Join-Path $control 'install-data-dir.txt') $data
   $null=Invoke-Setup 'custom-path-first-install' @('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/DIR="' + $program + '"')) $true
   if(-not (Test-Path -LiteralPath (Join-Path $program 'PartyOps.exe'))){ throw 'CUSTOM_PATH_INSTALL_MISSING_MAIN_EXE' }
