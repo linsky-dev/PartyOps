@@ -88,7 +88,7 @@ jobs:
           if($Matches[1].ToLowerInvariant() -ne '${{ steps.candidate.outputs.installer_sha256 }}'){ throw 'ARM64_QA_SHA256_FILE_MISMATCH' }
           $out=Join-Path $env:RUNNER_TEMP 'arm64-installer-regression'
           New-Item -ItemType Directory -Force $out | Out-Null
-          & 'scripts/qa/rc1-arm64-installer-regression.ps1' -Installer $installer.FullName -ExpectedSha256 '${{ steps.candidate.outputs.installer_sha256 }}' -ExpectedSourceCommit '${{ steps.candidate.outputs.source_commit }}' -OutputDirectory $out -OnlyStaleDrive
+          & 'scripts/qa/rc1-arm64-installer-regression.ps1' -Installer $installer.FullName -ExpectedSha256 '${{ steps.candidate.outputs.installer_sha256 }}' -ExpectedSourceCommit '${{ steps.candidate.outputs.source_commit }}' -OutputDirectory $out
 
       - name: Upload redacted installer regression receipts and logs
         if: always()
