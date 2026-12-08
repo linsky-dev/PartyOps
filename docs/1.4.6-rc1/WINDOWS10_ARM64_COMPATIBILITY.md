@@ -160,3 +160,20 @@ Exact-source pipeline [47961901598](https://github.com/linsky-dev/PartyOps/actio
 **Acceptance boundary remains unchanged:** the runner is Windows 11 ARM64. The receipt is explicitly `windows10_arm64_tested=false`, `real_wps_tested=false`, `native_upgrade_rollback_accepted=false`, `release_ready=false`, and `update_channel_enabled=false`. This proves a complete unsigned build and Windows 11 ARM64 proxy install/uninstall only. It does not prove Windows 10 22H2 ARM64 installation, upgrade, rollback, or real x86 WPS COM/golden-document parity. Keep the PR in draft; do not merge to production, sign as a release, enable updates, or publish the artifact.
 
 The hosted install smoke uses a disposable path containing Chinese characters and spaces, but it is not a substitute for target-device testing with the prior supported installation, a missing former drive, custom data location, and rollback.
+
+
+## Read-only Windows 10 ARM64 target preflight · 2026-12-08
+
+The QA branch now includes [`rc1-windows10-arm64-target-preflight.ps1`](https://github.com/linsky-dev/PartyOps/blob/qa/rc1-windows10-arm64-compat-20261207/scripts/rc1-windows10-arm64-target-preflight.ps1). Run it only after installing the unsigned candidate on a disposable Windows 10 22H2 ARM64 test device/guest:
+
+```powershell
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\rc1-windows10-arm64-target-preflight.ps1 `
+  -InstallRoot "C:\Program Files\PartyOps" `
+  -OutputReceipt "$env:USERPROFILE\Desktop\PartyOps-Win10-ARM64-preflight.json"
+```
+
+The script is read-only apart from writing the requested evidence JSON outside the installation directory. It requires Windows 10 22H2 build 19045 on native ARM64, verifies the complete installed release manifest and every listed file SHA-256, applies the same strict PE policy (ARM64 outside `formatter-host/`, x86 only inside it), verifies the x86 formatter source receipt/hash and .NET Framework 4.8 x86 registry view, and records any x86 WPS COM LocalServer32 identity found in the 32-bit registry view.
+
+This is deliberately **preflight evidence only**. It does not activate WPS COM, validate the WPS publisher signature, run formatter jobs, compare golden documents, test upgrade/rollback, or enable the production update channel. Those remain separate acceptance gates. The script does not contact the network or modify PartyOps, WPS, registry, or user documents.
+
+The updated contract workflow [47973234038](https://github.com/linsky-dev/PartyOps/actions/runs/47973234038) passed: the PowerShell parser accepted the script and the Windows package-identity/installer contract suite completed successfully. This is host-side syntax/contract evidence, not a Windows 10 ARM64 execution result.
