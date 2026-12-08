@@ -204,13 +204,16 @@ jobs:
           retention-days: 14
 
   retain-inputs:
-    name: Preserve exact-provenance ARM64 components and full PDF wheel before upstream artifacts expire
+    name: Reuse immutable exact-provenance ARM64 inputs retained by the last successful package run
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: 45
     env:
       GH_TOKEN: ${{ github.token }}
-      FULL_RUN: '45352811769'
-      FULL_SOURCE: '6f6d74a5431ca05e48932e1f6b1afb3c45ba98b0'
+      RETAINED_RUN: '47975184770'
+      RETAINED_SOURCE: 'ef601aa182b8a9a8271caab8f55f23016d485ac7'
+      RETAINED_ARTIFACT_ID: '16129811853'
+      RETAINED_ARTIFACT_NAME: 'RC1-Win10-ARM64-retained-build-inputs-ef601aa182b8a9a8271caab8f55f23016d485ac7'
+      RETAINED_ARTIFACT_DIGEST: 'sha256:3e7cd3bfb3f71c6155d1858825758c3b5d1fa9b9ec4df513aad89e1adfc745de'
       FULL_WHEEL_SHA: c117b49cef11815a89f1d3bf6bc137e771ab06dee7fedffb96115c83dbdc40b3
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -218,55 +221,98 @@ jobs:
           ref: ${{ env.SOURCE_SHA }}
           persist-credentials: false
 
-      - name: Download and validate exact-provenance ARM64 runtime inputs
+      - name: Download the exact immutable retained dependency artifact
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RETAINED_RUN" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0 -or
+              $run.head_sha -ne $env:RETAINED_SOURCE -or
+              $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or
+              $run.conclusion -ne 'success' -or
+              $run.path -ne '.github/workflows/cloud-rc1-arm64-win10-formatter-compat.yml') {
+            throw 'RETAINED_INPUTS_RUN_PROVENANCE_INVALID'
+          }
+
+          $artifactResponse = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RETAINED_RUN/artifacts?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'RETAINED_INPUTS_ARTIFACT_LIST_FAILED' }
+          $artifact = @($artifactResponse.artifacts | Where-Object { [string]$_.id -eq $env:RETAINED_ARTIFACT_ID })
+          if ($artifact.Count -ne 1 -or
+              $artifact[0].name -ne $env:RETAINED_ARTIFACT_NAME -or
+              $artifact[0].digest -ne $env:RETAINED_ARTIFACT_DIGEST -or
+              $artifact[0].expired -ne $false -or
+              $artifact[0].size_in_bytes -ne 597668560 -or
+              $artifact[0].workflow_run.head_sha -ne $env:RETAINED_SOURCE) {
+            throw 'RETAINED_INPUTS_ARTIFACT_ID_DIGEST_OR_EXPIRY_INVALID'
+          }
+
+          # The only product-packaging change since RETAINED_SOURCE is the
+          # isolated Inno Compression directive. All other changed paths are QA
+          # workflow, trigger, regression-script or evidence-document files.
+          $allowed = @(
+            '.github/workflows/cloud-rc1-arm64-installer-regression.yml',
+            '.github/workflows/cloud-rc1-arm64-win10-formatter-compat.yml',
+            'docs/1.4.6-rc1/WINDOWS10_ARM64_COMPATIBILITY.md',
+            'packaging/windows/PartyOps.iss',
+            'qa/vm-lab/arm64-installer-regression-trigger.json',
+            'scripts/qa/rc1-arm64-installer-regression.ps1'
+          )
+          $changed = @(git diff --name-only "$env:RETAINED_SOURCE...$env:SOURCE_SHA")
+          if ($LASTEXITCODE -ne 0) { throw 'RETAINED_INPUTS_SOURCE_DIFF_FAILED' }
+          $unexpected = @($changed | Where-Object { $_ -notin $allowed })
+          if ($unexpected.Count -gt 0) { throw "PRODUCT_SOURCE_CHANGED_WITHOUT_NEW_INPUT_PROVENANCE $($unexpected -join ',')" }
+
           $root = Join-Path $PWD 'artifacts/retained-inputs'
           New-Item -ItemType Directory -Force $root | Out-Null
-          $items = @(
-            @{run=45339196816;sha='61a982d7b8fd2d9658a5bf700e2060d3fa571d14';workflow='cloud-windows-arm64-libreoffice-runtime.yml';name='partyops-rc1-win-arm64-OFFICE-INPUT-NOT-INSTALLER-bc9ff1be78aeb2bcfe190577762792928da5a665';dir='office'},
-            @{run=45410093223;sha='39c5e0973634be6edd747b1fc875e91a9e8fbd6d';workflow='cloud-rc1-arm64-sqlite-runtime.yml';name='RC1-ARM64-SQLite-3.53.4-NATIVE-INPUT-NOT-INSTALLER-39c5e0973634be6edd747b1fc875e91a9e8fbd6d';dir='sqlite'},
-            @{run=45410093572;sha='39c5e0973634be6edd747b1fc875e91a9e8fbd6d';workflow='cloud-rc1-arm64-ocr-ai.yml';name='RC1-ARM64-Tesseract-NATIVE-INPUT-NOT-INSTALLER-39c5e0973634be6edd747b1fc875e91a9e8fbd6d';dir='ocr'},
-            @{run=45410093572;sha='39c5e0973634be6edd747b1fc875e91a9e8fbd6d';workflow='cloud-rc1-arm64-ocr-ai.yml';name='RC1-ARM64-llama-b10331-NATIVE-INPUT-NOT-INSTALLER-39c5e0973634be6edd747b1fc875e91a9e8fbd6d';dir='ai'}
-          )
-          foreach ($item in $items) {
-            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$($item.run)" | ConvertFrom-Json
-            if ($LASTEXITCODE -ne 0 -or $run.head_sha -ne $item.sha -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or $run.conclusion -ne 'success' -or $run.path -ne ".github/workflows/$($item.workflow)") { throw "INPUT_PROVENANCE_INVALID $($item.dir)" }
-            gh run download $item.run --repo $env:GITHUB_REPOSITORY --name $item.name --dir "$root/$($item.dir)"
-            if ($LASTEXITCODE -ne 0) { throw "INPUT_DOWNLOAD_FAILED $($item.dir)" }
+          gh run download $env:RETAINED_RUN --repo $env:GITHUB_REPOSITORY --name $env:RETAINED_ARTIFACT_NAME --dir $root
+          if ($LASTEXITCODE -ne 0) { throw 'RETAINED_INPUTS_DOWNLOAD_FAILED' }
+
+          foreach ($name in @('office', 'sqlite', 'ocr', 'ai', 'full-pdf-wheel', 'prerequisites')) {
+            $folder = Join-Path $root $name
+            if (-not (Test-Path -LiteralPath $folder -PathType Container) -or
+                -not (Get-ChildItem -LiteralPath $folder -Recurse -File | Select-Object -First 1)) {
+              throw "RETAIN_INPUT_FOLDER_MISSING_OR_EMPTY $name"
+            }
           }
-          $wheelRun = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:FULL_RUN" | ConvertFrom-Json
-          if ($LASTEXITCODE -ne 0 -or $wheelRun.head_sha -ne $env:FULL_SOURCE -or $wheelRun.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or $wheelRun.conclusion -ne 'success' -or $wheelRun.path -ne '.github/workflows/cloud-rc1-arm64-full-pdf-inputs.yml') { throw 'FULL_PDF_PROVENANCE_INVALID' }
-          $wheelDir = Join-Path $root 'full-pdf-wheel'
-          gh run download $env:FULL_RUN --repo $env:GITHUB_REPOSITORY --name "RC1-ARM64-full-PDF-exact-companions-$env:FULL_SOURCE" --dir $wheelDir
-          if ($LASTEXITCODE -ne 0) { throw 'FULL_PDF_DOWNLOAD_FAILED' }
-          $wheel = @(Get-ChildItem $wheelDir -Recurse -Filter 'pymupdf-2.1-*-win_arm64.whl')
-          if ($wheel.Count -ne 1 -or (Get-FileHash $wheel[0].FullName).Hash.ToLowerInvariant() -ne $env:FULL_WHEEL_SHA) { throw 'FULL_PDF_HASH_INVALID' }
+
+          $wheel = @(Get-ChildItem (Join-Path $root 'full-pdf-wheel') -Recurse -Filter 'pymupdf-2.1-*-win_arm64.whl')
+          if ($wheel.Count -ne 1 -or (Get-FileHash $wheel[0].FullName).Hash.ToLowerInvariant() -ne $env:FULL_WHEEL_SHA) {
+            throw 'FULL_PDF_RETAINED_WHEEL_HASH_INVALID'
+          }
+
           $prerequisiteDir = Join-Path $root 'prerequisites'
-          New-Item -ItemType Directory -Force $prerequisiteDir | Out-Null
           $vcRedist = Join-Path $prerequisiteDir 'vc_redist.arm64.exe'
-          Invoke-WebRequest -Uri 'https://aka.ms/vc14/vc_redist.arm64.exe' -OutFile $vcRedist
+          $vcEvidencePath = Join-Path $prerequisiteDir 'vc-redist-evidence.json'
+          if (-not (Test-Path -LiteralPath $vcRedist -PathType Leaf) -or
+              -not (Test-Path -LiteralPath $vcEvidencePath -PathType Leaf)) {
+            throw 'MICROSOFT_ARM64_VC_REDIST_RETAINED_EVIDENCE_MISSING'
+          }
           $vcHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $vcRedist).Hash.ToLowerInvariant()
           $vcSignature = Get-AuthenticodeSignature -LiteralPath $vcRedist
           $vcVersion = (Get-Item -LiteralPath $vcRedist).VersionInfo.FileVersion
+          $vcEvidence = Get-Content -LiteralPath $vcEvidencePath -Raw | ConvertFrom-Json
           if ($vcHash -ne '3c81bcf5b06156858362400d7066f65ece38e8accb5e687fc65bef5735f31ffc' -or
               $vcSignature.Status -ne 'Valid' -or
               $vcSignature.SignerCertificate.Subject -notmatch '(?i)(^|,\s*)O=Microsoft Corporation(,|$)' -or
-              $vcVersion -ne '14.52.37029.0') {
-            throw 'MICROSOFT_ARM64_VC_REDIST_PROVENANCE_INVALID'
+              $vcVersion -ne '14.52.37029.0' -or
+              $vcEvidence.sha256 -ne $vcHash -or
+              $vcEvidence.signature_status -ne 'Valid') {
+            throw 'MICROSOFT_ARM64_VC_REDIST_RETAINED_PROVENANCE_INVALID'
           }
           @{
-            source='https://aka.ms/vc14/vc_redist.arm64.exe'
-            sha256=$vcHash
-            file_version=$vcVersion
-            product_version=(Get-Item -LiteralPath $vcRedist).VersionInfo.ProductVersion
-            signature_status=$vcSignature.Status.ToString()
-            signer=$vcSignature.SignerCertificate.Subject
-          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $prerequisiteDir 'vc-redist-evidence.json')
-          foreach ($name in @('office', 'sqlite', 'ocr', 'ai', 'full-pdf-wheel', 'prerequisites')) {
-            if (-not (Test-Path -LiteralPath (Join-Path $root $name) -PathType Container)) { throw "RETAIN_INPUT_FOLDER_MISSING $name" }
-          }
+            retained_run = [long]$env:RETAINED_RUN
+            retained_source = $env:RETAINED_SOURCE
+            artifact_id = [long]$env:RETAINED_ARTIFACT_ID
+            artifact_name = $env:RETAINED_ARTIFACT_NAME
+            artifact_digest = $env:RETAINED_ARTIFACT_DIGEST
+            full_pdf_wheel_sha256 = $env:FULL_WHEEL_SHA
+            vc_redist_sha256 = $vcHash
+            vc_redist_version = $vcVersion
+            vc_redist_signature = $vcSignature.Status.ToString()
+            current_source = $env:SOURCE_SHA
+            changed_paths = $changed
+            reused_exact_immutable_inputs = $true
+          } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $root 'retained-inputs-provenance.json')
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
