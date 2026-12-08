@@ -257,7 +257,8 @@ jobs:
             'docs/1.4.6-rc1/WINDOWS10_ARM64_COMPATIBILITY.md',
             'packaging/windows/PartyOps.iss',
             'qa/vm-lab/arm64-installer-regression-trigger.json',
-            'scripts/qa/rc1-arm64-installer-regression.ps1'
+            'scripts/qa/rc1-arm64-installer-regression.ps1',
+            'scripts/qa/rc1-arm64-installer-wizard-gui.ps1'
           )
           $changed = @(git diff --name-only "$env:RETAINED_SOURCE...$env:SOURCE_SHA")
           if ($LASTEXITCODE -ne 0) { throw 'RETAINED_INPUTS_SOURCE_DIFF_FAILED' }
