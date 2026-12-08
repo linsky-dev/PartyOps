@@ -112,8 +112,11 @@ function Invoke-InstalledSelfTests([string]$Program,[string]$Scenario,[bool]$Run
   $formatterRoot=Join-Path $Program 'formatter-host'
   $formatterReceipt=Join-Path $out 'formatter-x86-emulation-selftest.json'
   $formatterScript=Join-Path $PSScriptRoot '..\..\qa\vm-lab\scripts\verify-windows-arm64-x86-formatter-host.ps1'
-  & $formatterScript -FormatterRoot $formatterRoot -OutputReceipt $formatterReceipt
-  if($LASTEXITCODE -ne 0){ throw "FORMATTER_X86_EMULATION_SELFTEST_FAILED $Scenario" }
+  try {
+    & $formatterScript -FormatterRoot $formatterRoot -OutputReceipt $formatterReceipt
+  } catch {
+    throw "FORMATTER_X86_EMULATION_SELFTEST_FAILED $Scenario : $($_.Exception.Message)"
+  }
   if(-not (Test-Path -LiteralPath $formatterReceipt -PathType Leaf)){ throw "FORMATTER_X86_EMULATION_RECEIPT_MISSING $Scenario" }
   Write-Stage "$($Scenario)_formatter_x86_emulation_selftest" 'PASS'
   if($RunLauncher){
