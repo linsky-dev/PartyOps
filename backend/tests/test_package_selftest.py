@@ -268,6 +268,67 @@ def test_source_formatter_platform_and_architecture_contract(
     assert package_selftest._source_formatter_architecture() == expected_architecture
 
 
+def test_source_formatter_record_accepts_x86_dotnet_helper_on_arm64(monkeypatch, tmp_path):
+    monkeypatch.setattr(package_selftest, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(package_selftest.sys, "platform", "win32")
+    monkeypatch.setattr(package_selftest.platform, "machine", lambda: "ARM64")
+
+    formatter = tmp_path / "formatter-host"
+    formatter.mkdir()
+    host = formatter / "PartyOps.DocumentFormatter.Host.exe"
+    rules = formatter / "PartyOps.DocumentFormatter.AddIn.dll"
+    host.write_bytes(b"synthetic-x86-managed-host")
+    rules.write_bytes(b"synthetic-rules")
+    record_path = formatter / "source-host.json"
+    record = {
+        "schema": 2,
+        "timezone": "Asia/Shanghai",
+        "platform": "windows",
+        "architecture": "x86",
+        "adapter": "dotnet-framework-com-source",
+        "source_project": "PartyOps.DocumentFormatter.AddIn",
+        "source_snapshot_sha256": package_selftest.FORMATTER_SOURCE_SNAPSHOT_SHA256,
+        "source_snapshot_files": package_selftest.FORMATTER_SOURCE_SNAPSHOT_FILES,
+        "features": ["format", "replace", "redheader", "rename", "convert", "pdf-to-word"],
+        "capabilities": 25,
+        "host_sha256": hashlib.sha256(host.read_bytes()).hexdigest(),
+        "rules_sha256": hashlib.sha256(rules.read_bytes()).hexdigest(),
+    }
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    assert package_selftest._validate_source_formatter_record(host, rules, record_path)["architecture"] == "x86"
+
+
+def test_source_formatter_record_rejects_x86_helper_on_x64_windows(monkeypatch, tmp_path):
+    monkeypatch.setattr(package_selftest, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(package_selftest.sys, "platform", "win32")
+    monkeypatch.setattr(package_selftest.platform, "machine", lambda: "AMD64")
+
+    formatter = tmp_path / "formatter-host"
+    formatter.mkdir()
+    host = formatter / "PartyOps.DocumentFormatter.Host.exe"
+    rules = formatter / "PartyOps.DocumentFormatter.AddIn.dll"
+    host.write_bytes(b"synthetic-x86-managed-host")
+    rules.write_bytes(b"synthetic-rules")
+    record_path = formatter / "source-host.json"
+    record = {
+        "schema": 2,
+        "timezone": "Asia/Shanghai",
+        "platform": "windows",
+        "architecture": "x86",
+        "adapter": "dotnet-framework-com-source",
+        "source_project": "PartyOps.DocumentFormatter.AddIn",
+        "source_snapshot_sha256": package_selftest.FORMATTER_SOURCE_SNAPSHOT_SHA256,
+        "source_snapshot_files": package_selftest.FORMATTER_SOURCE_SNAPSHOT_FILES,
+        "features": ["format", "replace", "redheader", "rename", "convert", "pdf-to-word"],
+        "capabilities": 25,
+        "host_sha256": hashlib.sha256(host.read_bytes()).hexdigest(),
+        "rules_sha256": hashlib.sha256(rules.read_bytes()).hexdigest(),
+    }
+    record_path.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(RuntimeError, match="原排版源码宿主来源清单无效"):
+        package_selftest._validate_source_formatter_record(host, rules, record_path)
+
+
 def test_source_formatter_runtime_uses_native_bundle_layouts(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

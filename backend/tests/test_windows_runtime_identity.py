@@ -9,9 +9,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from app import platform_info, update_executor
+from app import package_selftest, platform_info, update_executor
 from app import windows_runtime_identity as identity
 from app.routers import updates
+
+
+def test_windows_arm64_accepts_only_x86_net48_formatter_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ARM64 main process may run the unchanged x86/.NET 4.8 formatter under x86 emulation."""
+    monkeypatch.setattr(package_selftest.os, "name", "nt")
+    monkeypatch.setattr(package_selftest.sys, "maxsize", 2**63 - 1)
+    monkeypatch.setattr(package_selftest.platform, "machine", lambda: "ARM64")
+
+    assert package_selftest._source_formatter_architecture() == "x64"
+    assert package_selftest._source_formatter_architecture_compatible("x86") is True
+    assert package_selftest._source_formatter_architecture_compatible("amd64") is False
+    assert package_selftest._source_formatter_architecture_compatible("arm64") is False
 
 
 def make_bundle(tmp_path: Path, *, machine=0x014C, package="windows7", profile="legacy-core", architecture="x86"):
@@ -57,6 +69,45 @@ def test_installed_profile_survives_new_os_and_emulation(
     assert ("local_llm" in result["capabilities"]) is has_llm
     assert ("semantic_rerank" in result["capabilities"]) is (profile != "legacy-core")
     assert platform_info.update_platform_key({"platform_family": "windows", **result}) == package
+
+
+def test_arm64_win10_qa_profile_is_verified_without_update_channel(monkeypatch, tmp_path):
+    executable, _ = make_bundle(
+        tmp_path, machine=0xAA64, package="windows",
+        profile="arm64-win10-qa", architecture="arm64",
+    )
+    monkeypatch.setattr(identity, "query_machine_types", lambda _path: ("arm64", "arm64"))
+    result = identity.installed_identity(executable, "10.0.19045")
+    assert result["package_identity_status"] == "verified"
+    assert result["runtime_profile"] == "arm64-win10-qa"
+    assert result["execution_kind"] == "native"
+    assert result["os_architecture"] == "arm64"
+    assert result["capabilities"] == list(identity.CORE_CAPABILITIES)
+    assert platform_info.update_platform_key({"platform_family": "windows", **result}) == ""
+
+
+def test_arm64_win10_qa_profile_rejects_pre_22h2_build(monkeypatch, tmp_path):
+    executable, _ = make_bundle(
+        tmp_path, machine=0xAA64, package="windows",
+        profile="arm64-win10-qa", architecture="arm64",
+    )
+    monkeypatch.setattr(identity, "query_machine_types", lambda _path: ("arm64", "arm64"))
+    result = identity.installed_identity(executable, "10.0.19044")
+    assert result["package_identity_status"] == "unsupported"
+    assert result["package_identity_reason"] == "WINDOWS_PACKAGE_OS_VERSION_UNSUPPORTED"
+    assert result["capabilities"] == []
+    assert platform_info.update_platform_key({"platform_family": "windows", **result}) == ""
+
+
+def test_existing_arm64_qa_profile_remains_windows11_only(monkeypatch, tmp_path):
+    executable, _ = make_bundle(
+        tmp_path, machine=0xAA64, package="windows",
+        profile="arm64-qa", architecture="arm64",
+    )
+    monkeypatch.setattr(identity, "query_machine_types", lambda _path: ("arm64", "arm64"))
+    result = identity.installed_identity(executable, "10.0.19045")
+    assert result["package_identity_status"] == "unsupported"
+    assert result["package_identity_reason"] == "WINDOWS_PACKAGE_OS_VERSION_UNSUPPORTED"
 
 
 @pytest.mark.parametrize("machine,process,native,version,package,profile,architecture,reason", [
@@ -371,3 +422,136 @@ def test_runtime_preflight_requires_x64_crt_only(monkeypatch, tmp_path, architec
         with pytest.raises(wizard.HostStartupError) as exc:
             wizard._preflight_windows_runtime_dependencies(executable, force=True, windows_version=(10, 0))
         assert "vcruntime140_1.dll" in str(exc.value.detail)
+
+def test_win10_arm64_inno_profile_uses_x86_net48_and_build_19045_gate() -> None:
+    """Win10 ARM64 uses x86 emulation/.NET 4.8; do not regress to the Win11 ARM64 path."""
+    root = Path(__file__).resolve().parents[2]
+    installer = (root / "packaging" / "windows" / "PartyOps.iss").read_text(
+        encoding="utf-8"
+    )
+
+    win10_header = installer.split("#ifdef PartyOpsArm64Win10QA", 1)[1].split(
+        "#else", 1
+    )[0]
+    assert "ArchitecturesAllowed=arm64" in win10_header
+    assert "ArchitecturesInstallIn64BitMode=arm64" in win10_header
+    assert "MinVersion=10.0.19045" in win10_header
+
+    assert "DotNet48ReleaseMinimum = 528372;" in installer
+    has_dotnet = installer.split("function HasDotNet48", 1)[1].split(
+        "function EnsureDotNet48", 1
+    )[0]
+    registry_lines = [line.strip() for line in has_dotnet.splitlines()]
+    qa_registry_index = registry_lines.index("#ifdef PartyOpsArm64QA")
+    assert registry_lines[qa_registry_index + 1] == "HKLM64,"
+    assert registry_lines[qa_registry_index + 2] == "#else"
+    assert registry_lines[qa_registry_index + 3] == "HKLM32,"
+
+    ensure_dotnet = installer.split("function EnsureDotNet48", 1)[1].split(
+        "function CanLaunchAfterInstall", 1
+    )[0]
+    win10_dotnet = ensure_dotnet.split("#ifdef PartyOpsArm64Win10QA", 1)[1].split(
+        "#else", 1
+    )[0]
+    assert "[DOTNET48_X86_ARM64_REQUIRED]" in win10_dotnet
+    assert "ExtractTemporaryFile" not in win10_dotnet
+
+    os_gate = installer.split("function ValidateWindows10Arm64Prerequisites", 1)[1].split(
+        "#endif", 1
+    )[0]
+    assert "Version.Major <> 10" in os_gate
+    assert "Version.Minor <> 0" in os_gate
+    assert "Version.Build < 19045" in os_gate
+
+def _load_arm64_assembler_for_test():
+    import importlib.util
+
+    root = Path(__file__).resolve().parents[2]
+    source = root / "scripts" / "rc1_arm64_assemble_installer.py"
+    spec = importlib.util.spec_from_file_location("rc1_arm64_assemble_installer_test", source)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _write_test_pe(path: Path, machine: int) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = bytearray(134)
+    header[:2] = b"MZ"
+    header[60:64] = (128).to_bytes(4, "little")
+    header[128:132] = b"PE\0\0"
+    header[132:134] = machine.to_bytes(2, "little")
+    path.write_bytes(header)
+
+
+def _write_minimum_arm64_bundle(bundle: Path) -> None:
+    for index in range(9):
+        _write_test_pe(bundle / f"PartyOps{index}.exe", 0xAA64)
+    _write_test_pe(bundle / "formatter-host" / "PartyOps.DocumentFormatter.Host.exe", 0x014C)
+    _write_test_pe(bundle / "formatter-host" / "PartyOps.DocumentFormatter.AddIn.dll", 0x014C)
+    (bundle / "README.md").write_text("candidate fixture", encoding="utf-8")
+
+
+def test_arm64_bundle_pe_audit_accepts_native_payload_and_x86_formatter_only(tmp_path: Path) -> None:
+    bundle = tmp_path / "candidate"
+    bundle.mkdir()
+    _write_minimum_arm64_bundle(bundle)
+
+    rows = _load_arm64_assembler_for_test().audit_bundle_pe_architectures(bundle)
+
+    assert len(rows) == 11
+    assert sum(row["architecture"] == "arm64" for row in rows) == 9
+    assert sum(row["architecture"] == "x86" for row in rows) == 2
+    assert all(len(row["sha256"]) == 64 and row["size"] == 134 for row in rows)
+
+
+@pytest.mark.parametrize(
+    ("relative", "machine"),
+    [
+        ("_internal/unexpected-x64.dll", 0x8664),
+        ("_internal/unexpected-x86.dll", 0x014C),
+        ("formatter-host/unexpected-x64.dll", 0x8664),
+        ("_internal/unexpected-arm64ec.dll", 0xA641),
+        ("_internal/unexpected-arm64x.dll", 0xA64E),
+    ],
+)
+def test_arm64_bundle_pe_audit_rejects_wrong_machine_anywhere(
+    tmp_path: Path, relative: str, machine: int
+) -> None:
+    bundle = tmp_path / "candidate"
+    bundle.mkdir()
+    _write_minimum_arm64_bundle(bundle)
+    _write_test_pe(bundle / relative, machine)
+
+    with pytest.raises(RuntimeError, match="unexpected PE architecture"):
+        _load_arm64_assembler_for_test().audit_bundle_pe_architectures(bundle)
+
+
+def test_arm64_bundle_pe_audit_rejects_malformed_mz_payload(tmp_path: Path) -> None:
+    bundle = tmp_path / "candidate"
+    bundle.mkdir()
+    _write_minimum_arm64_bundle(bundle)
+    malformed = bundle / "_internal" / "malformed.dll"
+    malformed.parent.mkdir(parents=True)
+    malformed.write_bytes(b"MZ" + bytes(62))
+
+    with pytest.raises(RuntimeError, match="invalid PE offset"):
+        _load_arm64_assembler_for_test().audit_bundle_pe_architectures(bundle)
+
+
+def test_arm64_bundle_pe_audit_rejects_invalid_pe_signature(tmp_path: Path) -> None:
+    bundle = tmp_path / "candidate"
+    bundle.mkdir()
+    _write_minimum_arm64_bundle(bundle)
+    malformed = bundle / "_internal" / "bad-signature.dll"
+    malformed.parent.mkdir(parents=True)
+    data = bytearray(134)
+    data[:2] = b"MZ"
+    data[60:64] = (128).to_bytes(4, "little")
+    data[128:132] = b"PX" + bytes(2)
+    data[132:134] = (0xAA64).to_bytes(2, "little")
+    malformed.write_bytes(data)
+
+    with pytest.raises(RuntimeError, match="invalid PE signature"):
+        _load_arm64_assembler_for_test().audit_bundle_pe_architectures(bundle)

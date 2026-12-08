@@ -1,0 +1,102 @@
+name: RC1 Windows 10 ARM64 identity and installer contract tests
+
+on:
+  push:
+    branches:
+      - qa/rc1-windows10-arm64-compat-20261207
+    paths:
+      - 'backend/tests/test_windows_runtime_identity.py'
+      - 'backend/tests/test_official_format_source_host.py'
+      - 'backend/tests/test_arm64_assembly_contract.py'
+      - 'backend/app/windows_runtime_identity.py'
+      - 'packaging/windows/PartyOps.iss'
+      - 'scripts/rc1_arm64_assemble_installer.py'
+      - 'scripts/rc1-windows10-arm64-target-preflight.ps1'
+      - '.github/workflows/cloud-rc1-win10-arm64-contract-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rc1-win10-arm64-contract-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contract-tests:
+    name: Windows package identity and Win10 ARM64 installer contracts
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+          architecture: x64
+
+      - name: Resolve the locked backend test environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python -m pip install --disable-pip-version-check 'uv==0.11.7'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv sync --project backend --locked --no-install-project --group dev
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $python = Join-Path $PWD 'backend/.venv/Scripts/python.exe'
+          uv pip install --python $python 'pytest==9.1.1'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          uv pip check --python $python
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Parse read-only Windows 10 ARM64 target preflight PowerShell
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tokens = $null
+          $errors = $null
+          $path = (Resolve-Path 'scripts/rc1-windows10-arm64-target-preflight.ps1').Path
+          [System.Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) {
+            $errors | ForEach-Object { Write-Host $_.Message }
+            throw '[WIN10_ARM64_TARGET_PREFLIGHT_POWERSHELL_PARSE_FAILED]'
+          }
+
+          # The hosted contract runner is intentionally not the target OS.
+          # Prove that the script fails closed and emits a non-sensitive receipt.
+          $receipt = Join-Path $env:RUNNER_TEMP 'win10-arm64-preflight-negative-test.json'
+          $childPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+          $arguments = @(
+            '-NoProfile', '-File', ('"' + $path + '"'),
+            '-InstallRoot', ('"' + $PWD.Path + '"'),
+            '-ExpectedSourceCommit', '683a5d000fb8a4843fba633877f5957e51ba88ba',
+            '-OutputReceipt', ('"' + $receipt + '"')
+          )
+          $child = Start-Process -FilePath $childPowerShell -ArgumentList $arguments -Wait -PassThru
+          $preflightExit = $child.ExitCode
+          $child.Dispose()
+          if ($preflightExit -ne 1 -or -not (Test-Path -LiteralPath $receipt -PathType Leaf)) {
+            throw '[WIN10_ARM64_TARGET_PREFLIGHT_NEGATIVE_TEST_DID_NOT_FAIL_CLOSED]'
+          }
+          $evidence = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+          if ($evidence.status -ne 'BLOCKED' -or
+              $evidence.error_code -ne 'TARGET_WINDOWS10_22H2_ARM64_REQUIRED' -or
+              $evidence.network_access_used -ne $false -or
+              $evidence.real_wps_formatting_tested -ne $false) {
+            throw '[WIN10_ARM64_TARGET_PREFLIGHT_NEGATIVE_RECEIPT_INVALID]'
+          }
+
+      - name: Run Windows package identity and installer contract regressions
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $python = Join-Path $PWD 'backend/.venv/Scripts/python.exe'
+          Push-Location backend
+          try {
+            & $python -m pytest tests/test_windows_runtime_identity.py tests/test_official_format_source_host.py tests/test_arm64_assembly_contract.py -q
+            if ($LASTEXITCODE -ne 0) { throw '[WIN10_ARM64_IDENTITY_CONTRACT_TESTS_FAILED]' }
+          } finally {
+            Pop-Location
+          }

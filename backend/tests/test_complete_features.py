@@ -463,7 +463,14 @@ def test_template_recurrence_knowledge_and_contacts_are_maintainable(
     ).json()
     generated_ids = client.post("/api/v1/recurrences/run-due").json()
     assert generated_ids
-    generated = current_task(client, generated_ids[-1])
+    # run-due processes every active recurrence rule in the shared session DB.
+    # Never assume this rule's task is the last returned ID.
+    generated_tasks = [current_task(client, task_id) for task_id in generated_ids]
+    generated = next(
+        (item for item in generated_tasks if item["recurrence_rule_id"] == rule["id"]),
+        None,
+    )
+    assert generated is not None, generated_tasks
     assert generated["experience_notes"] == "沿用上期统计口径"
     assert generated["contact_ids"] == [contact["id"]]
     learned = client.patch(
@@ -471,10 +478,12 @@ def test_template_recurrence_knowledge_and_contacts_are_maintainable(
         json={"experience_notes": "上期反馈：照片命名需含日期"},
         headers={"If-Match": str(generated["version"])},
     )
-    assert learned.status_code == 200
+    assert learned.status_code == 200, learned.text
+    assert learned.json()["experience_notes"] == "上期反馈：照片命名需含日期"
     updated_rule = next(
         item for item in client.get("/api/v1/recurrences").json() if item["id"] == rule["id"]
     )
+    assert updated_rule["last_task_id"] == generated["id"]
     due_again = client.patch(
         f"/api/v1/recurrences/{rule['id']}",
         # 同一次计划必须幂等；用另一个已到期时间验证下一实例复用上期经验。
@@ -483,7 +492,17 @@ def test_template_recurrence_knowledge_and_contacts_are_maintainable(
     )
     assert due_again.status_code == 200
     second_ids = client.post("/api/v1/recurrences/run-due").json()
-    second = current_task(client, second_ids[-1])
+    assert second_ids
+    second_tasks = [current_task(client, task_id) for task_id in second_ids]
+    second = next(
+        (
+            item
+            for item in second_tasks
+            if item["recurrence_rule_id"] == rule["id"] and item["id"] != generated["id"]
+        ),
+        None,
+    )
+    assert second is not None, second_tasks
     assert second["experience_notes"] == "上期反馈：照片命名需含日期"
     assert len(second["steps"]) == 2
     patched_rule = client.patch(

@@ -1460,12 +1460,14 @@ def test_global_search_pushes_task_limit_into_sql(
 
     login_as(client, "admin")
     create_task(client, admin["id"], title=f"检索下推-{uuid.uuid4().hex[:8]}")
-    statements: list[str] = []
+    statements: list[tuple[str, object]] = []
 
-    def capture(_connection, _cursor, statement, _parameters, _context, _many) -> None:
+    def capture(_connection, _cursor, statement, parameters, _context, _many) -> None:
         normalized = " ".join(statement.upper().split())
         if normalized.startswith("SELECT") and " FROM TASKS " in normalized:
-            statements.append(normalized)
+            # The request may execute other task queries before the search SELECT.
+            # Bind parameters identify the query containing this test's unique search term.
+            statements.append((normalized, parameters))
 
     with db_runtime.session_factory() as db:
         bind = db.get_bind()
@@ -1478,5 +1480,7 @@ def test_global_search_pushes_task_limit_into_sql(
         event.remove(bind, "before_cursor_execute", capture)
 
     assert response.status_code == 200, response.text
-    assert statements
-    assert " LIMIT " in statements[0]
+    assert any(
+        "检索下推" in repr(parameters) and " LIMIT " in statement
+        for statement, parameters in statements
+    ), statements

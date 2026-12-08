@@ -3,6 +3,9 @@
 #define MyAppPublisher "PartyOps Local"
 #define BuildRoot GetEnv("PARTYOPS_WINDOWS_BUILD_ROOT")
 #define OutputRoot GetEnv("PARTYOPS_WINDOWS_OUTPUT_ROOT")
+#ifdef PartyOpsArm64Win10QA
+  #define PrerequisiteRoot GetEnv("PARTYOPS_WINDOWS_PREREQUISITES_ROOT")
+#endif
 #ifndef PartyOpsOutputBase
   #define PartyOpsOutputBase "PartyOps_1.4.6-rc.1_windows_amd64"
 #endif
@@ -19,6 +22,11 @@ AppSupportURL=https://www.partyops.cn/guide
 AppUpdatesURL=https://www.partyops.cn/
 DefaultDirName={code:GetSuggestedProgramDir}
 DefaultGroupName=党建智办
+#ifdef PartyOpsArm64Win10QA
+ArchitecturesAllowed=arm64
+ArchitecturesInstallIn64BitMode=arm64
+MinVersion=10.0.19045
+#else
 #ifdef PartyOpsArm64QA
 ArchitecturesAllowed=arm64
 ArchitecturesInstallIn64BitMode=arm64
@@ -36,10 +44,22 @@ MinVersion=6.1sp1
 MinVersion=10.0
 #endif
 #endif
+#endif
 PrivilegesRequired=admin
 OutputDir={#OutputRoot}
 OutputBaseFilename={#PartyOpsOutputBase}
+; QA performance candidate: lower LZMA2 dictionary to reduce decompression memory/work on ARM64.
+; Candidate uses exact retained runtime inputs from the last successful package run; see CI provenance receipt.
+; Re-run after retained-input source-diff gate now fetches full git history.
+; Include the separate interactive wizard QA helper in the source-provenance allowlist.
+; Keep solid compression unchanged for this isolated A/B trial.
+#ifdef PartyOpsArm64Win10QA
+; Lower dictionary only for the Win10 ARM64 QA package in this A/B performance trial.
+Compression=lzma2/normal
+#else
+; Preserve the existing compression profile for every other Windows package.
 Compression=lzma2/ultra64
+#endif
 SolidCompression=yes
 WizardStyle=modern dynamic hidebevels
 WizardBackColor=#fff8ee
@@ -94,8 +114,14 @@ Name: "{commonappdata}\PartyOps-System"; Permissions: admins-full system-full
 ; Temporary preflight inputs must precede bulk payload in solid archives.
 ; Separate streams avoid decompressing hundreds of MB on random access.
 Source: "{#SourcePath}\validate-install-path.ps1"; Flags: dontcopy solidbreak
+#ifdef PartyOpsArm64Win10QA
+; Offline Microsoft ARM64 VC runtime prerequisite; extracted to temporary storage, never installed as app payload.
+Source: "{#PrerequisiteRoot}\vc_redist.arm64.exe"; Flags: dontcopy solidbreak
+#endif
 #ifndef PartyOpsArm64QA
+#ifndef PartyOpsArm64Win10QA
 Source: "{#BuildRoot}\prerequisites\ndp48-x86-x64-allos-enu.exe"; Flags: dontcopy solidbreak
+#endif
 #endif
 Source: "{#BuildRoot}\*"; Excludes: "PartyOpsUpdater.exe,PartyOpsUpdaterService.exe,prerequisites\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion solidbreak
 ; 主机应用内升级期间这两个进程仍承载事务。Windows 不能覆盖正在运行的
@@ -190,10 +216,14 @@ var
 const
   PartyOpsAppId = '{1C8EFC63-CAFC-46EF-A5E3-D3D119B5BB3A}';
   ClassesPrefix = 'Software\Classes\';
+#ifdef PartyOpsArm64Win10QA
+  DotNet48ReleaseMinimum = 528372;
+#else
 #ifdef PartyOpsArm64QA
   DotNet48ReleaseMinimum = 533320;
 #else
   DotNet48ReleaseMinimum = 528040;
+#endif
 #endif
   DotNet48InstallerName = 'ndp48-x86-x64-allos-enu.exe';
   DotNet48InstallerSha256 = '0A3A390C47E639D0F7FC65B21195FEE6B7F65B066F80F70C60FAB191D14B7E40';
@@ -224,6 +254,10 @@ begin
   Result := '';
   if HasDotNet48 then
     exit;
+#ifdef PartyOpsArm64Win10QA
+  Result := '[DOTNET48_X86_ARM64_REQUIRED] 此 Windows ARM64 兼容包需要 x86 .NET Framework 4.8 运行时。Windows 10 ARM64 使用系统自带的 x86 仿真和 .NET Framework 4.8；请先修复 Windows 组件后重试。';
+  exit;
+#else
 #ifdef PartyOpsArm64QA
   Result := '[DOTNET481_ARM64_REQUIRED] 此 Windows 11 ARM64 测试包需要原生 .NET Framework 4.8.1。请先通过 Windows 更新安装并重启。';
   exit;
@@ -275,6 +309,7 @@ begin
     NeedsRestart := True;
     DotNet48RestartRequired := True;
   end;
+#endif
 #endif
 end;
 
@@ -335,6 +370,80 @@ begin
       exit;
     end;
   end;
+  Result := True;
+end;
+#endif
+
+#ifdef PartyOpsArm64Win10QA
+function ValidateWindows10Arm64Prerequisites(var ErrorMessage: String): Boolean;
+var
+  Version: TWindowsVersion;
+begin
+  Result := False;
+  GetWindowsVersionEx(Version);
+  if (Version.Major <> 10) or (Version.Minor <> 0) or (Version.Build < 19045) then
+  begin
+    ErrorMessage := '[WINDOWS_ARM64_BUILD_19045_REQUIRED] 此安装包要求 Windows 10 22H2 ARM64（内部版本 19045）或更新版本。';
+    exit;
+  end;
+  Result := True;
+end;
+#endif
+
+#ifdef PartyOpsArm64Win10QA
+function EnsureWindowsArm64VCRuntime(var NeedsRestart: Boolean; var ErrorMessage: String): Boolean;
+var
+  ResultCode: Integer;
+  Installed: Cardinal;
+  RuntimeVersion: String;
+begin
+  Result := False;
+  ExtractTemporaryFile('vc_redist.arm64.exe');
+  if not Exec(
+    ExpandConstant('{tmp}\vc_redist.arm64.exe'),
+    '/install /quiet /norestart',
+    '',
+    SW_HIDE,
+    ewWaitUntilTerminated,
+    ResultCode
+  ) then
+  begin
+    ErrorMessage := '[ARM64_VC_REDIST_START_FAILED] 无法启动微软 ARM64 Visual C++ 运行库安装程序。';
+    exit;
+  end;
+  if ResultCode = 3010 then
+    NeedsRestart := True
+  else if (ResultCode <> 0) and (ResultCode <> 1638) then
+  begin
+    ErrorMessage := '[ARM64_VC_REDIST_INSTALL_FAILED] 微软 ARM64 Visual C++ 运行库安装失败，退出码：' + IntToStr(ResultCode);
+    exit;
+  end;
+  if not RegQueryDWordValue(
+    HKLM64,
+    'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64',
+    'Installed',
+    Installed
+  ) or (Installed <> 1) then
+  begin
+    ErrorMessage := '[ARM64_VC_REDIST_NOT_REGISTERED] 微软 ARM64 Visual C++ 运行库安装后未能通过系统注册表核验。';
+    exit;
+  end;
+  if not RegQueryStringValue(
+    HKLM64,
+    'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\arm64',
+    'Version',
+    RuntimeVersion
+  ) or (RuntimeVersion = '') then
+  begin
+    ErrorMessage := '[ARM64_VC_REDIST_VERSION_UNPROVEN] 无法确认微软 ARM64 Visual C++ 运行库版本。';
+    exit;
+  end;
+  if not FileExists(ExpandConstant('{sys}\msvcp140_2.dll')) then
+  begin
+    ErrorMessage := '[ARM64_VC_REDIST_MSVCP140_2_MISSING] 系统未提供 LibreOffice ARM64 文档转换所需的 msvcp140_2.dll。';
+    exit;
+  end;
+  Log('[ARM64_VC_REDIST_READY] ' + RuntimeVersion + ' exit=' + IntToStr(ResultCode));
   Result := True;
 end;
 #endif
@@ -1704,11 +1813,23 @@ function PrepareToInstall(var NeedsRestart: Boolean): String;
 #ifdef PartyOpsLegacy
 var
   RegistryError: String;
+#else
+#ifdef PartyOpsArm64Win10QA
+var
+  RegistryError: String;
+#endif
 #endif
 begin
   Result := ValidateUpgradeLocations;
   if Result <> '' then
     exit;
+#ifdef PartyOpsArm64Win10QA
+  if not ValidateWindows10Arm64Prerequisites(RegistryError) then
+  begin
+    Result := RegistryError;
+    exit;
+  end;
+#endif
   if (PreviousUnavailableBusinessDataDir <> '') and
      not (UnavailableDataAcknowledged or
        (CompareText(ExpandConstant('{param:ALLOWMISSINGDATA|0}'), '1') = 0)) then
@@ -1722,6 +1843,13 @@ begin
   Result := EnsureDotNet48(NeedsRestart);
   if Result <> '' then
     exit;
+#ifdef PartyOpsArm64Win10QA
+  if not EnsureWindowsArm64VCRuntime(NeedsRestart, RegistryError) then
+  begin
+    Result := RegistryError;
+    exit;
+  end;
+#endif
 #ifdef PartyOpsLegacy
   if not ValidateWindows7Prerequisites(RegistryError) then
   begin
