@@ -64,6 +64,23 @@ jobs:
             throw '[WIN10_ARM64_TARGET_PREFLIGHT_POWERSHELL_PARSE_FAILED]'
           }
 
+          # The hosted contract runner is intentionally not the target OS.
+          # Prove that the script fails closed and emits a non-sensitive receipt.
+          $receipt = Join-Path $env:RUNNER_TEMP 'win10-arm64-preflight-negative-test.json'
+          $childPowerShell = Join-Path $PSHOME 'pwsh.exe'
+          & $childPowerShell -NoProfile -File $path -InstallRoot $PWD -OutputReceipt $receipt
+          $preflightExit = $LASTEXITCODE
+          if ($preflightExit -ne 1 -or -not (Test-Path -LiteralPath $receipt -PathType Leaf)) {
+            throw '[WIN10_ARM64_TARGET_PREFLIGHT_NEGATIVE_TEST_DID_NOT_FAIL_CLOSED]'
+          }
+          $evidence = Get-Content -LiteralPath $receipt -Raw | ConvertFrom-Json
+          if ($evidence.status -ne 'BLOCKED' -or
+              $evidence.error_code -ne 'TARGET_WINDOWS10_22H2_ARM64_REQUIRED' -or
+              $evidence.network_access_used -ne $false -or
+              $evidence.real_wps_formatting_tested -ne $false) {
+            throw '[WIN10_ARM64_TARGET_PREFLIGHT_NEGATIVE_RECEIPT_INVALID]'
+          }
+
       - name: Run Windows package identity and installer contract regressions
         shell: pwsh
         run: |
