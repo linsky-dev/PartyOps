@@ -68,6 +68,17 @@ try {
   }
   if(Test-Path -LiteralPath $programRoot){ throw "WIZARD_PROGRAM_PATH_ALREADY_EXISTS $programRoot" }
   if(Test-Path -LiteralPath $dataRoot){ throw "WIZARD_DATA_PATH_ALREADY_EXISTS $dataRoot" }
+  if(-not [Environment]::UserInteractive){
+    $skip=[ordered]@{
+      status='SKIPPED_NO_INTERACTIVE_DESKTOP'
+      source_commit=$ExpectedSourceCommit
+      installer_sha256=$actual
+      reason='The hosted runner process has no interactive desktop session; no GUI clickability claim is made.'
+    }
+    $skip | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $receiptPath -Encoding utf8
+    Write-Output 'SKIPPED_NO_INTERACTIVE_DESKTOP'
+    return
+  }
 
   $shell=New-Object -ComObject WScript.Shell
   $stage='interactive-setup'
