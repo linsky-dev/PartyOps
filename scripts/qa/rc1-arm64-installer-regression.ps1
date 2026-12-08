@@ -148,13 +148,22 @@ function Invoke-Uninstall([string]$Program,[string]$Scenario) {
     if(-not $p.WaitForExit(900000)){ try{$p.Kill()}catch{}; throw "UNINSTALL_TIMEOUT $Scenario" }
     if($p.ExitCode -ne 0){ throw "UNINSTALL_FAILED $Scenario exit=$($p.ExitCode)" }
   } finally { $p.Dispose() }
-  $uninstallText=Get-Content -LiteralPath $log -Raw
+  # Inno Setup can return from its first phase before the second-phase
+  # cleanup has flushed the final log receipt and removed the install directory.
+  $cleanupDeadline=[DateTime]::UtcNow.AddSeconds(30)
+  $uninstallText=''
+  do {
+    if(Test-Path -LiteralPath $log){ $uninstallText=Get-Content -LiteralPath $log -Raw }
+    if($uninstallText -match 'Uninstallation process succeeded' -and
+       $uninstallText -match 'Removed all\? Yes'){ break }
+    Start-Sleep -Milliseconds 250
+  } while([DateTime]::UtcNow -lt $cleanupDeadline)
   if($uninstallText -notmatch 'Uninstallation process succeeded' -or
      $uninstallText -notmatch 'Removed all\? Yes'){
     throw "UNINSTALL_RECEIPT_NOT_SUCCESSFUL $Scenario"
   }
-  # Inno Setup may finish its second-phase cleanup just after the parent process
-  # exits. Poll the final filesystem state instead of racing that deferred delete.
+  # Once the second-phase success receipt is written, poll the final filesystem
+  # state as a separate assertion instead of racing the deferred directory delete.
   $deadline=[DateTime]::UtcNow.AddSeconds(30)
   while((Test-Path -LiteralPath $Program) -and [DateTime]::UtcNow -lt $deadline){
     Start-Sleep -Milliseconds 250
