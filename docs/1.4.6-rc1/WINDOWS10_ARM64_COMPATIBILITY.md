@@ -148,7 +148,7 @@ The strict-PE contract suite [47963016923](https://github.com/linsky-dev/PartyOp
 
 ## Latest complete Windows 10 ARM64 QA installer pipeline · 2026-12-08
 
-Exact-source pipeline [47975184770](https://github.com/linsky-dev/PartyOps/actions/runs/47975184770) completed successfully for product-source commit `ef601aa182b8a9a8271caab8f55f23016d485ac7`. All six jobs succeeded, including the final package job. The current PR head is `602c245a26794065f5eca127a80fbb2909f18643`; the three commits after the package source change only this compatibility document and the installer workflow's path-ignore list. No application or packaging source changed after the package source commit.
+Exact-source pipeline [47975184770](https://github.com/linsky-dev/PartyOps/actions/runs/47975184770) completed successfully for product-source commit `ef601aa182b8a9a8271caab8f55f23016d485ac7`. All six jobs succeeded, including the final package job. The current PR head is later than the package source commit; all intervening commits change only this compatibility document or the installer workflow's path-ignore list. No application or packaging source changed after the package source commit.
 
 - Windows x64 full backend regression passed **2,709 tests, 41 skipped, 7 warnings and 3 subtests** in 533.46 seconds; the configured 95% line / 92% branch coverage gate passed.
 - Native Windows ARM64 full-PDF regression passed **2,709 tests, 41 skipped, 7 warnings and 3 subtests** in 616.41 seconds; the same 95% line / 92% branch coverage gate passed using the actual PyMuPDF 2.1 ARM64 wheel and full layout engine.
