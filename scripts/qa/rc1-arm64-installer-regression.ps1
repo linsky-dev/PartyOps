@@ -71,9 +71,11 @@ function Verify-InstalledBundle([string]$Program,[string]$Scenario) {
   }
   $peCount=0; $nativeCount=0; $formatterCount=0; $innoUninstallerCount=0
   foreach($file in Get-ChildItem -LiteralPath $Program -Recurse -File){
-    if($file.Extension -notin @('.exe','.dll','.pyd')){ continue }
     $machine=Get-PeMachine $file.FullName
-    if($null -eq $machine){ continue }
+    if($null -eq $machine){
+      if($file.Extension -in @('.exe','.dll','.pyd')){ throw "EXPECTED_PE_HEADER_MISSING $($file.FullName)" }
+      continue
+    }
     $relative=$file.FullName.Substring($Program.Length).TrimStart('\')
     if([IO.Path]::GetFileName($relative) -ieq 'unins000.exe'){
       if($machine -ne 0x014c){ throw "INNO_UNINSTALLER_PE_MACHINE_INVALID $relative machine=$machine" }
@@ -90,7 +92,7 @@ function Verify-InstalledBundle([string]$Program,[string]$Scenario) {
     }
     $peCount++
   }
-  if($nativeCount -lt 9 -or $formatterCount -lt 1 -or $peCount -lt 450){
+  if($nativeCount -lt 9 -or $formatterCount -lt 1 -or $peCount -lt 453){
     throw "INSTALLED_PE_AUDIT_INCOMPLETE $Scenario total=$peCount native=$nativeCount formatter=$formatterCount"
   }
   $entrypoints=@(Get-ChildItem -LiteralPath $Program -File -Filter 'PartyOps*.exe' | Where-Object { (Get-PeMachine $_.FullName) -eq 0xaa64 })
