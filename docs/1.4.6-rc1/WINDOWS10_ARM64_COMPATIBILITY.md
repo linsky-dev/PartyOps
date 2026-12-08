@@ -212,3 +212,26 @@ The focused workflow receipt is available as artifact [16156793351](https://gith
 The cloud-tested installer paths above passed: exact artifact/hash, custom path, independent data path, same-version reinstall, data retention, missing-drive fail-closed, explicit local fallback, installed manifest/hash audit, PE architecture audit, startup self-test, x86 formatter emulation and uninstall.
 
 Still **not proven**: actual Windows 10 22H2 ARM64 installation (the runner is Windows 11 ARM64), GUI wizard button clickability in an interactive desktop session, real WPS COM and golden-document parity, upgrade from a previously released version, and rollback. The package remains unsigned QA-only; no production update channel is enabled. Install duration of roughly **155–184 seconds** remains a performance item for later optimization. Startup self-tests also emit an OpenSSL legacy-provider warning; required RSA/SM3/SM4-GCM checks pass, but optional legacy-algorithm usage should be reviewed separately.
+
+
+## Installer decompression A/B benchmark · 2026-12-08
+
+The current production-like QA baseline remains the unsigned installer built from product source `ef601aa182b8a9a8271caab8f55f23016d485ac7`:
+- EXE size: **452,615,376 bytes**; SHA-256 `25384a599a5c81ae5b2599b5b37c1e2bff48a610a78b52a55763ae4230dd5d2d`.
+- Baseline compression: `lzma2/ultra64`, `SolidCompression=yes`.
+- Measured install times: **155.42s** for explicit fallback after missing E:; **184.14s** for custom-path fresh install; **167.18s** for same-version reinstall.
+- The 155.42s Inno log breakdown is approximately **20.7s** VC++ prerequisite handling, **6.3s** path/security validation, **100.8s** payload extraction/file installation, and **26.6s** post-install launch/configuration.
+
+The isolated candidate changes only the `[Setup]` compression directive under `#ifdef PartyOpsArm64Win10QA` to `lzma2/normal`. Every other Windows installer profile retains `lzma2/ultra64`; `SolidCompression=yes` is unchanged. No application/backend/database/formatter source changes are included.
+
+- Candidate source commit: `453b38b37a672fa6747a8a35850889d71d0c252b`.
+- Full package pipeline: [48093269629](https://github.com/linsky-dev/PartyOps/actions/runs/48093269629), currently in progress.
+- Windows 10 ARM64 installer contract test: [48093269826](https://github.com/linsky-dev/PartyOps/actions/runs/48093269826), passed.
+- x86/.NET 4.8 formatter host build and native Windows 11 ARM64 x86-emulation proxy: passed.
+- Exact retained dependency artifact ID/digest validation: passed; new retained-input artifact is preserved under the current run.
+- The Windows x64 backend suite is still running before the full native ARM64 application rebuild and installer compile.
+
+The compression candidate is not accepted until its exact EXE passes manifest/hash validation, whole-payload PE architecture audit, native startup, formatter proxy, custom-path install, same-version reinstall, missing-drive fail-closed/fallback, data-retention and uninstall regression. The speed/size acceptance gate is at least a **10% reduction in measured setup time** with no more than **10% EXE size growth**; otherwise restore `lzma2/ultra64`.
+
+A separate interactive wizard smoke test has also been added for the next candidate run. It uses the hosted Windows 11 ARM64 desktop to advance the real wizard through welcome, program path, data path, ready/install and finish pages, then checks uninstallation and preservation of a data sentinel. If the hosted runner reports no interactive desktop, the receipt will say `SKIPPED_NO_INTERACTIVE_DESKTOP`; it will not be counted as a pass.
+
