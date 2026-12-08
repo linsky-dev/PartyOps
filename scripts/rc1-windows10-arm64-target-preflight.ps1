@@ -8,10 +8,10 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$requestedRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\\')
+$requestedRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd([char]92)
 $receiptPath = [IO.Path]::GetFullPath($OutputReceipt)
 if ($receiptPath.Equals($requestedRoot, [StringComparison]::OrdinalIgnoreCase) -or
-    $receiptPath.StartsWith($requestedRoot + '\\', [StringComparison]::OrdinalIgnoreCase)) {
+    $receiptPath.StartsWith($requestedRoot + [char]92, [StringComparison]::OrdinalIgnoreCase)) {
   throw 'TARGET_RECEIPT_MUST_BE_OUTSIDE_INSTALL_ROOT'
 }
 
