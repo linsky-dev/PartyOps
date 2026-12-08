@@ -56,6 +56,65 @@ import pytest
 
 prune_office_installer_artifacts = ASSEMBLER["prune_office_installer_artifacts"]
 
+audit_bundle_pe_architectures = ASSEMBLER["audit_bundle_pe_architectures"]
+
+
+def _seed_arm64_candidate(bundle: Path) -> None:
+    for index in range(9):
+        _write_contract_pe(bundle / f"PartyOpsEntry{index}.exe", 0xAA64)
+
+
+def test_strict_bundle_pe_audit_allows_only_isolated_x86_formatter(tmp_path: Path) -> None:
+    bundle = tmp_path / "candidate"
+    _seed_arm64_candidate(bundle)
+    formatter = bundle / "formatter-host" / "PartyOps.DocumentFormatter.Host.exe"
+    _write_contract_pe(formatter, 0x014C)
+
+    rows = audit_bundle_pe_architectures(bundle)
+
+    assert len(rows) == 10
+    assert sum(row["architecture"] == "arm64" for row in rows) == 9
+    assert sum(row["architecture"] == "x86" for row in rows) == 1
+    assert next(row for row in rows if row["architecture"] == "x86")["path"].startswith(
+        "formatter-host/"
+    )
+
+
+def test_strict_bundle_pe_audit_rejects_x86_outside_formatter_host(tmp_path: Path) -> None:
+    bundle = tmp_path / "candidate"
+    _seed_arm64_candidate(bundle)
+    _write_contract_pe(bundle / "office-runtime" / "python" / "t32.exe", 0x014C)
+
+    with pytest.raises(RuntimeError, match="unexpected PE architecture 0x014c"):
+        audit_bundle_pe_architectures(bundle)
+
+
+@pytest.mark.parametrize("machine", [0x8664, 0xA641, 0xA64E])
+def test_strict_bundle_pe_audit_rejects_x64_arm64ec_and_arm64x(
+    tmp_path: Path, machine: int
+) -> None:
+    bundle = tmp_path / "candidate"
+    _seed_arm64_candidate(bundle)
+    _write_contract_pe(bundle / "formatter-host" / "unexpected.exe", machine)
+
+    with pytest.raises(RuntimeError, match="unexpected PE architecture"):
+        audit_bundle_pe_architectures(bundle)
+
+
+def test_strict_bundle_pe_audit_rejects_malformed_pe_signature(tmp_path: Path) -> None:
+    bundle = tmp_path / "candidate"
+    _seed_arm64_candidate(bundle)
+    malformed = bundle / "office-runtime" / "malformed.exe"
+    malformed.parent.mkdir(parents=True, exist_ok=True)
+    data = bytearray(256)
+    data[:2] = b"MZ"
+    struct.pack_into("<I", data, 60, 128)
+    data[128:134] = b"NOPE\\x00\\x00"
+    malformed.write_bytes(data)
+
+    with pytest.raises(RuntimeError, match="invalid PE signature"):
+        audit_bundle_pe_architectures(bundle)
+
 
 def _write_contract_pe(path: Path, machine: int) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
