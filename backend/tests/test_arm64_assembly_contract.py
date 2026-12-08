@@ -109,7 +109,7 @@ def test_strict_bundle_pe_audit_rejects_malformed_pe_signature(tmp_path: Path) -
     data = bytearray(256)
     data[:2] = b"MZ"
     struct.pack_into("<I", data, 60, 128)
-    data[128:134] = b"NOPE\\x00\\x00"
+    data[128:134] = b"NOPE\x00\x00"
     malformed.write_bytes(data)
 
     with pytest.raises(RuntimeError, match="invalid PE signature"):
