@@ -238,8 +238,8 @@ try {
   # unattended setup fails closed without explicit acknowledgement, then prove
   # the acknowledged path falls back to a fresh local location without claiming
   # that data from the detached disk was recovered.
-  $staleInstall='E:\PartyOps-Old-Install'
-  $staleData='E:\PartyOps-Old-Data'
+  $staleInstall="E:\PartyOps-Old-Install-$id"
+  $staleData="E:\PartyOps-Old-Data-$id"
   if(Test-Path -LiteralPath (Join-Path $staleInstall 'PartyOps.exe')){ throw 'STALE_E_TEST_PATH_COLLISION' }
   $fallbackProgram=Join-Path $env:ProgramFiles 'PartyOps'
   if(Test-Path -LiteralPath $fallbackProgram){ throw 'DEFAULT_PARTYOPS_INSTALL_ALREADY_EXISTS' }
