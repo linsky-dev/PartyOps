@@ -142,13 +142,36 @@ function Invoke-Uninstall([string]$Program,[string]$Scenario) {
   if(-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)){ throw "UNINSTALLER_MISSING $Scenario" }
   $log=Join-Path $OutputDirectory "$Scenario-uninstall.log"
   $uninstallArgs=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="' + $log + '"'))
+  $timer=[Diagnostics.Stopwatch]::StartNew()
   $p=Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -PassThru
   try {
     if(-not $p.WaitForExit(900000)){ try{$p.Kill()}catch{}; throw "UNINSTALL_TIMEOUT $Scenario" }
     if($p.ExitCode -ne 0){ throw "UNINSTALL_FAILED $Scenario exit=$($p.ExitCode)" }
   } finally { $p.Dispose() }
-  if(Test-Path -LiteralPath $Program){ throw "PROGRAM_DIRECTORY_REMAINS_AFTER_UNINSTALL $Scenario" }
+  $uninstallText=Get-Content -LiteralPath $log -Raw
+  if($uninstallText -notmatch 'Uninstallation process succeeded' -or
+     $uninstallText -notmatch 'Removed all\? Yes'){
+    throw "UNINSTALL_RECEIPT_NOT_SUCCESSFUL $Scenario"
+  }
+  # Inno Setup may finish its second-phase cleanup just after the parent process
+  # exits. Poll the final filesystem state instead of racing that deferred delete.
+  $deadline=[DateTime]::UtcNow.AddSeconds(30)
+  while((Test-Path -LiteralPath $Program) -and [DateTime]::UtcNow -lt $deadline){
+    Start-Sleep -Milliseconds 250
+  }
+  if(Test-Path -LiteralPath $Program){
+    $left=@(Get-ChildItem -LiteralPath $Program -Recurse -Force -ErrorAction SilentlyContinue | Select-Object -First 20 -ExpandProperty FullName)
+    throw "PROGRAM_DIRECTORY_REMAINS_AFTER_UNINSTALL $Scenario leftovers=$($left -join '|')"
+  }
+  $serviceDeadline=[DateTime]::UtcNow.AddSeconds(15)
+  while([DateTime]::UtcNow -lt $serviceDeadline){
+    $present=@(Get-Service -Name 'PartyOpsHost','PartyOpsUpdateService' -ErrorAction SilentlyContinue)
+    if($present.Count -eq 0){ break }
+    Start-Sleep -Milliseconds 250
+  }
   Assert-NoPartyOpsServices
+  $timer.Stop()
+  Write-Stage "$($Scenario)_uninstall_elapsed_seconds" ([Math]::Round($timer.Elapsed.TotalSeconds,2))
   Write-Stage "$($Scenario)_uninstall" 'PASS'
 }
 function Remove-TestControlRoot {
