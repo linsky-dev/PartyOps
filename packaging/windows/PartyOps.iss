@@ -52,7 +52,13 @@ OutputBaseFilename={#PartyOpsOutputBase}
 ; Candidate uses exact retained runtime inputs from the last successful package run; see CI provenance receipt.
 ; Re-run after retained-input source-diff gate now fetches full git history.
 ; Keep solid compression unchanged for this isolated A/B trial.
+#ifdef PartyOpsArm64Win10QA
+; Lower dictionary only for the Win10 ARM64 QA package in this A/B performance trial.
 Compression=lzma2/normal
+#else
+; Preserve the existing compression profile for every other Windows package.
+Compression=lzma2/ultra64
+#endif
 SolidCompression=yes
 WizardStyle=modern dynamic hidebevels
 WizardBackColor=#fff8ee
