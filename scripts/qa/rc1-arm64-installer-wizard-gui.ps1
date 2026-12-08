@@ -15,7 +15,7 @@ $setupProcess=$null
 $uninstallProcess=$null
 $shell=$null
 $stage='preflight'
-$timer=[Diagnostics.Stopwatch]::StartNew()
+$timer=[System.Diagnostics.Stopwatch]::StartNew()
 $setupSeconds=$null
 $uninstallSeconds=$null
 $setupExitCode=$null
@@ -23,7 +23,7 @@ $programRoot=Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'PartyOps'
 $dataRoot=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'PartyOps-Data'
 $sentinel=Join-Path $dataRoot 'wizard-gui-data-retention-sentinel.txt'
 $expectedPages=@('welcome','program','data','ready')
-$seenPages=[Collections.Generic.List[string]]::new()
+$seenPages=[System.Collections.Generic.List[string]]::new()
 
 function Get-LogText([string]$Path) {
   try {
@@ -31,7 +31,7 @@ function Get-LogText([string]$Path) {
   } catch {}
   return ''
 }
-function Wait-ForLogMarker([string]$Path,[string]$Marker,[int]$TimeoutSeconds,[Diagnostics.Process]$Process) {
+function Wait-ForLogMarker([string]$Path,[string]$Marker,[int]$TimeoutSeconds,[System.Diagnostics.Process]$Process) {
   $deadline=[DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
   do {
     $log=Get-LogText $Path
@@ -44,7 +44,7 @@ function Wait-ForLogMarker([string]$Path,[string]$Marker,[int]$TimeoutSeconds,[D
   } while([DateTime]::UtcNow -lt $deadline)
   throw "WIZARD_LOG_MARKER_TIMEOUT marker=$Marker"
 }
-function Press-DefaultWizardButton([Diagnostics.Process]$Process,[string]$ExpectedPage,[string]$NextPage) {
+function Press-DefaultWizardButton([System.Diagnostics.Process]$Process,[string]$ExpectedPage,[string]$NextPage) {
   $null=Wait-ForLogMarker $setupLog "[PARTYOPS_WIZARD_PAGE] page=$ExpectedPage" 90 $Process
   $seenPages.Add($ExpectedPage)
   if(-not $shell.AppActivate([int]$Process.Id)){
@@ -115,7 +115,7 @@ try {
   $stage='uninstall'
   $uninstaller=Join-Path $programRoot 'unins000.exe'
   if(-not (Test-Path -LiteralPath $uninstaller -PathType Leaf)){ throw 'WIZARD_UNINSTALLER_MISSING' }
-  $uninstallTimer=[Diagnostics.Stopwatch]::StartNew()
+  $uninstallTimer=[System.Diagnostics.Stopwatch]::StartNew()
   $uninstallArgs=@('/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART',('/LOG="' + $uninstallLog + '"'))
   $uninstallProcess=Start-Process -FilePath $uninstaller -ArgumentList $uninstallArgs -PassThru
   if(-not $uninstallProcess.WaitForExit(900000)){ try{$uninstallProcess.Kill()}catch{}; throw 'WIZARD_UNINSTALL_TIMEOUT' }
