@@ -109,6 +109,13 @@ function Invoke-InstalledSelfTests([string]$Program,[string]$Scenario,[bool]$Run
     if($p.ExitCode -ne 0){ throw "STARTUP_SELFTEST_FAILED $Scenario exit=$($p.ExitCode)" }
   } finally { $p.Dispose() }
   Write-Stage "$($Scenario)_startup_selftest" 'PASS'
+  $formatterRoot=Join-Path $Program 'formatter-host'
+  $formatterReceipt=Join-Path $out 'formatter-x86-emulation-selftest.json'
+  $formatterScript=Join-Path $PSScriptRoot '..\..\qa\vm-lab\scripts\verify-windows-arm64-x86-formatter-host.ps1'
+  & $formatterScript -FormatterRoot $formatterRoot -OutputReceipt $formatterReceipt
+  if($LASTEXITCODE -ne 0){ throw "FORMATTER_X86_EMULATION_SELFTEST_FAILED $Scenario" }
+  if(-not (Test-Path -LiteralPath $formatterReceipt -PathType Leaf)){ throw "FORMATTER_X86_EMULATION_RECEIPT_MISSING $Scenario" }
+  Write-Stage "$($Scenario)_formatter_x86_emulation_selftest" 'PASS'
   if($RunLauncher){
     $launcher=Join-Path $Program 'PartyOpsLauncher.exe'
     $p=Start-Process -FilePath $launcher -ArgumentList '--background' -PassThru
