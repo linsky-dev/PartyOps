@@ -68,8 +68,14 @@ jobs:
           # Prove that the script fails closed and emits a non-sensitive receipt.
           $receipt = Join-Path $env:RUNNER_TEMP 'win10-arm64-preflight-negative-test.json'
           $childPowerShell = Join-Path $PSHOME 'pwsh.exe'
-          & $childPowerShell -NoProfile -File $path -InstallRoot $PWD -OutputReceipt $receipt
-          $preflightExit = $LASTEXITCODE
+          $arguments = @(
+            '-NoProfile', '-File', ('"' + $path + '"'),
+            '-InstallRoot', ('"' + $PWD.Path + '"'),
+            '-OutputReceipt', ('"' + $receipt + '"')
+          )
+          $child = Start-Process -FilePath $childPowerShell -ArgumentList $arguments -Wait -PassThru
+          $preflightExit = $child.ExitCode
+          $child.Dispose()
           if ($preflightExit -ne 1 -or -not (Test-Path -LiteralPath $receipt -PathType Leaf)) {
             throw '[WIN10_ARM64_TARGET_PREFLIGHT_NEGATIVE_TEST_DID_NOT_FAIL_CLOSED]'
           }
