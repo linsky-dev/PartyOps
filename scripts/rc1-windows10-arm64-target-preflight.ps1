@@ -79,6 +79,7 @@ public static class PartyOpsTargetWow64Probe {
     }
     if (-not $process.WaitForExit(120000)) {
       try { $process.Kill() } catch {}
+      try { $process.WaitForExit(10000) | Out-Null } catch {}
       throw 'TARGET_FORMATTER_SELFTEST_TIMEOUT'
     }
     if ($process.ExitCode -ne 0 -or -not (Test-Path -LiteralPath $responsePath -PathType Leaf)) {
@@ -99,7 +100,15 @@ public static class PartyOpsTargetWow64Probe {
       formatter_host_sha256 = (Get-FileHash -LiteralPath $FormatterPath -Algorithm SHA256).Hash.ToLowerInvariant()
     }
   } finally {
-    if ($process) { $process.Dispose() }
+    if ($process) {
+      try {
+        if (-not $process.HasExited) {
+          $process.Kill()
+          $process.WaitForExit(10000) | Out-Null
+        }
+      } catch {}
+      $process.Dispose()
+    }
     if (Test-Path -LiteralPath $tempRoot -PathType Container) {
       [IO.Directory]::Delete($tempRoot, $true)
     }
@@ -108,7 +117,7 @@ public static class PartyOpsTargetWow64Probe {
 
 $report = [ordered]@{
   schema_version = 1
-  purpose = 'READ_ONLY_WINDOWS10_ARM64_PACKAGE_PREFLIGHT'
+  purpose = 'NON_DESTRUCTIVE_WINDOWS10_ARM64_PACKAGE_PREFLIGHT'
   verified_at_utc = $null
   status = 'NOT_RUN'
   windows10_arm64_host_observed = $false
@@ -126,6 +135,7 @@ $report = [ordered]@{
   formatter_process_machine = $null
   formatter_native_machine = $null
   formatter_selftest_passed = $false
+  formatter_host_sha256 = $null
   dotnet_framework_x86_release = $null
   wps_x86_com_registration = @()
   wps_com_activation_tested = $false
@@ -264,6 +274,7 @@ try {
   $report.formatter_process_machine = $formatterEvidence.process_machine
   $report.formatter_native_machine = $formatterEvidence.native_machine
   $report.formatter_selftest_passed = $formatterEvidence.selftest_passed
+  $report.formatter_host_sha256 = $formatterEvidence.formatter_host_sha256
 
 
   # Inspect only the x86 COM registry view. This is identity evidence, not COM activation or signature validation.
