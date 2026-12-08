@@ -69,12 +69,17 @@ function Verify-InstalledBundle([string]$Program,[string]$Scenario) {
     if($actual -ne ([string]$row.sha256).ToLowerInvariant()){ throw "MANIFEST_HASH_MISMATCH $Scenario $relative" }
     $verified++
   }
-  $peCount=0; $nativeCount=0; $formatterCount=0
+  $peCount=0; $nativeCount=0; $formatterCount=0; $innoUninstallerCount=0
   foreach($file in Get-ChildItem -LiteralPath $Program -Recurse -File){
     if($file.Extension -notin @('.exe','.dll','.pyd')){ continue }
     $machine=Get-PeMachine $file.FullName
     if($null -eq $machine){ continue }
     $relative=$file.FullName.Substring($Program.Length).TrimStart('\')
+    if([IO.Path]::GetFileName($relative) -ieq 'unins000.exe'){
+      if($machine -ne 0x014c){ throw "INNO_UNINSTALLER_PE_MACHINE_INVALID $relative machine=$machine" }
+      $innoUninstallerCount++
+      continue
+    }
     $isFormatter=$relative.StartsWith('formatter-host\',[StringComparison]::OrdinalIgnoreCase)
     if($isFormatter){
       if($machine -ne 0x014c){ throw "FORMATTER_HOST_NON_X86_PE $relative machine=$machine" }
@@ -94,6 +99,7 @@ function Verify-InstalledBundle([string]$Program,[string]$Scenario) {
   Write-Stage "$($Scenario)_installed_pe_files_verified" $peCount
   Write-Stage "$($Scenario)_native_arm64_pe_count" $nativeCount
   Write-Stage "$($Scenario)_x86_formatter_pe_count" $formatterCount
+  Write-Stage "$($Scenario)_inno_uninstaller_pe_count" $innoUninstallerCount
   Write-Stage "$($Scenario)_native_entrypoints_verified" $entrypoints.Count
   return $manifest
 }
