@@ -48,7 +48,9 @@ MinVersion=10.0
 PrivilegesRequired=admin
 OutputDir={#OutputRoot}
 OutputBaseFilename={#PartyOpsOutputBase}
-Compression=lzma2/ultra64
+; QA performance candidate: lower LZMA2 dictionary to reduce decompression memory/work on ARM64.
+; Keep solid compression unchanged for this isolated A/B trial.
+Compression=lzma2/normal
 SolidCompression=yes
 WizardStyle=modern dynamic hidebevels
 WizardBackColor=#fff8ee
