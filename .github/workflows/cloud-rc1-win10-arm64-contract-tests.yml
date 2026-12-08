@@ -71,6 +71,7 @@ jobs:
           $arguments = @(
             '-NoProfile', '-File', ('"' + $path + '"'),
             '-InstallRoot', ('"' + $PWD.Path + '"'),
+            '-ExpectedSourceCommit', '683a5d000fb8a4843fba633877f5957e51ba88ba',
             '-OutputReceipt', ('"' + $receipt + '"')
           )
           $child = Start-Process -FilePath $childPowerShell -ArgumentList $arguments -Wait -PassThru
