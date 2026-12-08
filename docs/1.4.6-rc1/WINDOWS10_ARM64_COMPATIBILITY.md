@@ -162,18 +162,19 @@ Exact-source pipeline [47961901598](https://github.com/linsky-dev/PartyOps/actio
 The hosted install smoke uses a disposable path containing Chinese characters and spaces, but it is not a substitute for target-device testing with the prior supported installation, a missing former drive, custom data location, and rollback.
 
 
-## Read-only Windows 10 ARM64 target preflight · 2026-12-08
+## Non-destructive Windows 10 ARM64 target preflight · 2026-12-08
 
 The QA branch now includes [`rc1-windows10-arm64-target-preflight.ps1`](https://github.com/linsky-dev/PartyOps/blob/qa/rc1-windows10-arm64-compat-20261207/scripts/rc1-windows10-arm64-target-preflight.ps1). Run it only after installing the unsigned candidate on a disposable Windows 10 22H2 ARM64 test device/guest:
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\scripts\rc1-windows10-arm64-target-preflight.ps1 `
   -InstallRoot "C:\Program Files\PartyOps" `
+  -ExpectedSourceCommit "683a5d000fb8a4843fba633877f5957e51ba88ba" `
   -OutputReceipt "$env:USERPROFILE\Desktop\PartyOps-Win10-ARM64-preflight.json"
 ```
 
-The script is read-only apart from writing the requested evidence JSON outside the installation directory. It requires Windows 10 22H2 build 19045 on native ARM64, verifies the complete installed release manifest and every listed file SHA-256, applies the same strict PE policy (ARM64 outside `formatter-host/`, x86 only inside it), verifies the x86 formatter source receipt/hash and .NET Framework 4.8 x86 registry view, and records any x86 WPS COM LocalServer32 identity found in the 32-bit registry view.
+The script is non-destructive apart from writing the requested evidence JSON and a disposable formatter self-test folder (which it removes). It requires Windows 10 22H2 build 19045 on native ARM64 and binds the installed package to version `1.4.6-rc.1` plus the exact expected source commit. It verifies the complete release manifest and every listed file SHA-256, applies the same strict PE policy (ARM64 outside `formatter-host/`, x86 only inside it), verifies the x86 formatter source receipt/hash and .NET Framework 4.8 x86 registry view, then launches only `PartyOps.DocumentFormatter.Host.exe --self-test`. `IsWow64Process2` must prove process `I386` / native `ARM64`, and the six-feature source-host self-test must pass. It also records any x86 WPS COM LocalServer32 identity found in the 32-bit registry view.
 
-This is deliberately **preflight evidence only**. It does not activate WPS COM, validate the WPS publisher signature, run formatter jobs, compare golden documents, test upgrade/rollback, or enable the production update channel. Those remain separate acceptance gates. The script does not contact the network or modify PartyOps, WPS, registry, or user documents.
+This is deliberately **preflight evidence only**. It does not activate WPS COM, validate the WPS publisher signature, run actual formatter jobs, compare golden documents, test upgrade/rollback, or enable the production update channel. Those remain separate acceptance gates. The script does not contact the network or modify installed PartyOps files, WPS, registry, or user documents.
 
 The updated contract workflow [47974106199](https://github.com/linsky-dev/PartyOps/actions/runs/47974106199) passed: the PowerShell 7 parser accepted the script, Windows PowerShell 5.1 executed its fail-closed negative test on a non-target host and emitted the expected blocked receipt, and the Windows package-identity/installer contract suite completed successfully. This is host-side syntax/contract evidence, not a Windows 10 ARM64 execution result.
