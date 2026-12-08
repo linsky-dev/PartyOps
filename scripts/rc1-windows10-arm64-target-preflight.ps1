@@ -8,6 +8,13 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+$requestedRoot = [IO.Path]::GetFullPath($InstallRoot).TrimEnd('\\')
+$receiptPath = [IO.Path]::GetFullPath($OutputReceipt)
+if ($receiptPath.Equals($requestedRoot, [StringComparison]::OrdinalIgnoreCase) -or
+    $receiptPath.StartsWith($requestedRoot + '\\', [StringComparison]::OrdinalIgnoreCase)) {
+  throw 'TARGET_RECEIPT_MUST_BE_OUTSIDE_INSTALL_ROOT'
+}
+
 function Get-PeMachine {
   param([Parameter(Mandatory = $true)][string]$Path)
   $stream = $null
@@ -31,7 +38,7 @@ function Get-PeMachine {
 function Get-SafeScope {
   param([string]$Path)
   if ($Path -match '^(?i)C:\\Program Files(?: \(x86\))?\\') { return 'program-files' }
-  if ($Path -match '^(?i)[A-Z]:\\Users\\[^\\]+\\AppData\\') { return 'user-profile' }
+  if ($Path -match '(?i)^[A-Z]:\\Users\\[^\\]+\\AppData\\') { return 'user-profile' }
   return 'other'
 }
 
@@ -54,6 +61,7 @@ $report = [ordered]@{
   wps_x86_com_registration = @()
   wps_com_activation_tested = $false
   real_wps_formatting_tested = $false
+  wps_signature_checked = $false
   upgrade_rollback_tested = $false
   network_access_used = $false
   release_ready = $false
@@ -82,13 +90,6 @@ try {
   $root = (Resolve-Path -LiteralPath $InstallRoot).Path.TrimEnd('\')
   if (-not (Test-Path -LiteralPath $root -PathType Container)) { throw 'TARGET_INSTALL_ROOT_MISSING' }
   $rootPrefix = $root + '\'
-  $receiptPath = [IO.Path]::GetFullPath($OutputReceipt)
-  $receiptParent = Split-Path -Parent $receiptPath
-  if ($receiptParent) { New-Item -ItemType Directory -Path $receiptParent -Force | Out-Null }
-  if ($receiptPath.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-    throw 'TARGET_RECEIPT_MUST_BE_OUTSIDE_INSTALL_ROOT'
-  }
-
   $manifestPath = Join-Path $root 'release-manifest.json'
   if (-not (Test-Path -LiteralPath $manifestPath -PathType Leaf)) { throw 'TARGET_RELEASE_MANIFEST_MISSING' }
   $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
@@ -186,7 +187,7 @@ try {
   $report.dotnet_framework_x86_release = $dotnetRelease
   if ($dotnetRelease -lt 528372) { throw 'TARGET_DOTNET48_X86_REQUIRED' }
 
-  # Inspect only the x86 COM registry view. This is identity evidence, not COM activation.
+  # Inspect only the x86 COM registry view. This is identity evidence, not COM activation or signature validation.
   $classes = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
     [Microsoft.Win32.RegistryHive]::ClassesRoot,
     [Microsoft.Win32.RegistryView]::Registry32
@@ -208,8 +209,6 @@ try {
       elseif ($serverValue -match '^\s*(.+?\.exe)(?:\s|$)') { $serverPath = $Matches[1] }
       if (-not $serverPath -or -not (Test-Path -LiteralPath $serverPath -PathType Leaf)) { continue }
       $wpsMachine = Get-PeMachine -Path $serverPath
-      $signature = Get-AuthenticodeSignature -LiteralPath $serverPath
-      $signer = if ($signature.SignerCertificate) { [string]$signature.SignerCertificate.Subject } else { '' }
       $wpsRows += [ordered]@{
         prog_id = $progId
         clsid = $clsid
@@ -217,17 +216,14 @@ try {
         server_scope = Get-SafeScope -Path $serverPath
         server_sha256 = (Get-FileHash -LiteralPath $serverPath -Algorithm SHA256).Hash.ToLowerInvariant()
         pe_machine = $wpsMachine
-        signature_status = [string]$signature.Status
-        signer_is_kingsoft = [bool]($signer -match '(?i)Kingsoft')
+        signature_status = 'NOT_CHECKED_OFFLINE_PREFLIGHT'
       }
     }
   } finally {
     $classes.Dispose()
   }
   $report.wps_x86_com_registration = $wpsRows
-  $validWps = @($wpsRows | Where-Object {
-    $_.pe_machine -eq 0x014c -and $_.signature_status -eq 'Valid' -and $_.signer_is_kingsoft
-  })
+  $validWps = @($wpsRows | Where-Object { $_.pe_machine -eq 0x014c })
   if ($validWps.Count -gt 0) {
     $report.status = 'PASS_TARGET_PACKAGE_PREFLIGHT_WPS_X86_IDENTITY_ONLY'
   } elseif ($wpsRows.Count -gt 0) {
@@ -241,7 +237,6 @@ try {
   $report.error_code = if ($code -match '^[A-Z0-9_]+$') { $code } else { 'TARGET_PREFLIGHT_UNEXPECTED_ERROR' }
 } finally {
   $report.verified_at_utc = [DateTime]::UtcNow.ToString('o')
-  $receiptPath = [IO.Path]::GetFullPath($OutputReceipt)
   $receiptParent = Split-Path -Parent $receiptPath
   if ($receiptParent) { New-Item -ItemType Directory -Path $receiptParent -Force | Out-Null }
   [IO.File]::WriteAllText(
