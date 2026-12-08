@@ -1,6 +1,6 @@
 param(
   [Parameter(Mandatory = $true)][string]$InstallRoot,
-  [Parameter(Mandatory = $true)][string]$ExpectedSourceCommit,
+  [Parameter(Mandatory = $true)][ValidatePattern('^[0-9a-f]{40}$')][string]$ExpectedSourceCommit,
   [Parameter(Mandatory = $true)][string]$OutputReceipt
 )
 
@@ -217,7 +217,7 @@ try {
   $report.manifest_files_verified = $verifiedCount
   $report.pe_files_verified = $peCount
 
-  $mainEntries = @($manifest.files | Where-Object { ([string]$_.path).Replace('\\', '/') -ieq 'PartyOps.exe' })
+  $mainEntries = @($manifest.files | Where-Object { ([string]$_.path) -ieq 'PartyOps.exe' })
   if ($mainEntries.Count -ne 1) { throw 'TARGET_MAIN_EXECUTABLE_NOT_BOUND_TO_MANIFEST' }
   $mainExe = Join-Path $root 'PartyOps.exe'
   if ((Get-PeMachine -Path $mainExe) -ne 0xaa64) { throw 'TARGET_MAIN_EXECUTABLE_NOT_ARM64' }
@@ -244,12 +244,6 @@ try {
     throw 'TARGET_FORMATTER_SOURCE_OR_HASH_INVALID'
   }
   $report.formatter_host_architecture = 'x86'
-  $formatterEvidence = Invoke-FormatterSelfTest -FormatterPath $formatterExe
-  $report.formatter_x86_emulation_tested = $formatterEvidence.tested
-  $report.formatter_process_machine = $formatterEvidence.process_machine
-  $report.formatter_native_machine = $formatterEvidence.native_machine
-  $report.formatter_selftest_passed = $formatterEvidence.selftest_passed
-
   $registry = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
     [Microsoft.Win32.RegistryHive]::LocalMachine,
     [Microsoft.Win32.RegistryView]::Registry32
@@ -264,6 +258,13 @@ try {
   }
   $report.dotnet_framework_x86_release = $dotnetRelease
   if ($dotnetRelease -lt 528372) { throw 'TARGET_DOTNET48_X86_REQUIRED' }
+
+  $formatterEvidence = Invoke-FormatterSelfTest -FormatterPath $formatterExe
+  $report.formatter_x86_emulation_tested = $formatterEvidence.tested
+  $report.formatter_process_machine = $formatterEvidence.process_machine
+  $report.formatter_native_machine = $formatterEvidence.native_machine
+  $report.formatter_selftest_passed = $formatterEvidence.selftest_passed
+
 
   # Inspect only the x86 COM registry view. This is identity evidence, not COM activation or signature validation.
   $classes = [Microsoft.Win32.RegistryKey]::OpenBaseKey(
