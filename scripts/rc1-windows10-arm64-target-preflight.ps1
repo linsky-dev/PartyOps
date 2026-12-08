@@ -37,7 +37,7 @@ function Get-PeMachine {
 
 function Get-SafeScope {
   param([string]$Path)
-  if ($Path -match '^(?i)C:\\Program Files(?: \(x86\))?\\') { return 'program-files' }
+  if ($Path -match '(?i)^C:\\Program Files(?: \(x86\))?\\') { return 'program-files' }
   if ($Path -match '(?i)^[A-Z]:\\Users\\[^\\]+\\AppData\\') { return 'user-profile' }
   return 'other'
 }
