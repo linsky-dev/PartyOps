@@ -5,5 +5,5 @@
   "source_commit": "ef601aa182b8a9a8271caab8f55f23016d485ac7",
   "installer_sha256": "25384a599a5c81ae5b2599b5b37c1e2bff48a610a78b52a55763ae4230dd5d2d",
   "intent": "rerun the exact unsigned Windows ARM64 QA installer on a disposable native ARM64 hosted runner; never publish or enable updates",
-  "trigger_revision": "retry-after-cloud-fixture-correction-2026-12-08T09:45Z"
+  "trigger_revision": "retry-after-full-installed-payload-pe-scan-correction-2026-12-08T09:42Z"
 }
