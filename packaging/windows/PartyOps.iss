@@ -49,6 +49,7 @@ PrivilegesRequired=admin
 OutputDir={#OutputRoot}
 OutputBaseFilename={#PartyOpsOutputBase}
 ; QA performance candidate: lower LZMA2 dictionary to reduce decompression memory/work on ARM64.
+; Candidate uses exact retained runtime inputs from the last successful package run; see CI provenance receipt.
 ; Keep solid compression unchanged for this isolated A/B trial.
 Compression=lzma2/normal
 SolidCompression=yes
