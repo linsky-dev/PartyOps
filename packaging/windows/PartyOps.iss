@@ -51,6 +51,7 @@ OutputBaseFilename={#PartyOpsOutputBase}
 ; QA performance candidate: lower LZMA2 dictionary to reduce decompression memory/work on ARM64.
 ; Candidate uses exact retained runtime inputs from the last successful package run; see CI provenance receipt.
 ; Re-run after retained-input source-diff gate now fetches full git history.
+; Include the separate interactive wizard QA helper in the source-provenance allowlist.
 ; Keep solid compression unchanged for this isolated A/B trial.
 #ifdef PartyOpsArm64Win10QA
 ; Lower dictionary only for the Win10 ARM64 QA package in this A/B performance trial.
