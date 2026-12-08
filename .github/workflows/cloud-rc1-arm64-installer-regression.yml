@@ -26,6 +26,20 @@ jobs:
           ref: ${{ github.sha }}
           persist-credentials: false
 
+      - name: Parse PowerShell regression scripts before running the installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          foreach($path in @(
+            'scripts/qa/rc1-arm64-installer-regression.ps1',
+            'qa/vm-lab/scripts/verify-windows-arm64-x86-formatter-host.ps1'
+          )){
+            $tokens=$null; $errors=$null
+            [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $path).Path,[ref]$tokens,[ref]$errors) | Out-Null
+            if($errors.Count -gt 0){ $errors | Format-List | Out-String | Write-Error; throw "POWERSHELL_PARSE_FAILED $path" }
+          }
+          if(-not (Test-Path 'qa/vm-lab/scripts/verify-windows-arm64-x86-formatter-host.ps1')){ throw 'FORMATTER_HOST_QA_HELPER_MISSING' }
+
       - name: Read the exact previously built QA candidate receipt
         id: candidate
         shell: pwsh
