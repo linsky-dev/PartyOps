@@ -67,7 +67,7 @@ jobs:
           # The hosted contract runner is intentionally not the target OS.
           # Prove that the script fails closed and emits a non-sensitive receipt.
           $receipt = Join-Path $env:RUNNER_TEMP 'win10-arm64-preflight-negative-test.json'
-          $childPowerShell = Join-Path $PSHOME 'pwsh.exe'
+          $childPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
           $arguments = @(
             '-NoProfile', '-File', ('"' + $path + '"'),
             '-InstallRoot', ('"' + $PWD.Path + '"'),
